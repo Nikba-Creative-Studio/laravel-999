@@ -9,7 +9,7 @@ Compatibil cu Laravel 12 și 13. Versiunea minimă este Laravel 12 cu PHP 8.2. L
 ## Instalare prin Composer
 
 ```bash
-composer require nikba/laravel-999:^1.1.1
+composer require nikba/laravel-999:^1.2.0
 php artisan vendor:publish --tag=nine-config
 php artisan vendor:publish --tag=nine-migrations
 php artisan migrate
@@ -22,6 +22,12 @@ Pentru instalare direct din GitHub, înainte de `composer require`, rulează
 ```bash
 composer config repositories.nine vcs https://github.com/Nikba-Creative-Studio/laravel-999.git
 ```
+
+## Actualizare la 1.2.0
+
+De la 1.1.1 rulează `composer require nikba/laravel-999:^1.2.0`. Versiunea 1.2.0 nu adaugă migrări. Dacă folosești o versiune mai veche de 1.1.1, aplică și migrarea de mai jos. Actualizează copia skillului după ce verifici eventualele personalizări.
+
+Pachetul acoperă cele 29 de operațiuni din [specificația Partners API](https://partners-api.999.md/api/scalar/spec) verificată pentru această versiune. Testele de contract folosesc răspunsuri simulate. Pentru instalările noi, configurează cheia înainte de apelurile de mai jos.
 
 ## Actualizare la 1.1.1
 
@@ -175,6 +181,51 @@ $page = $api->adverts(1, 30, ['public', 'hidden']);
 ```
 
 `update()` face verificări de structură pentru modificări parțiale. Doar câmpul 1640 acceptă null la actualizare pentru eliminarea prețului vechi. `$api->republish($id)` este o acțiune separată, taxabilă. Apelul direct `$api->create($draft)` ocolește evidența locală și poate crea duplicate. Dezactivarea operațiunilor taxabile permite în continuare modificări, încărcări și schimbarea vizibilității.
+
+### Promovarea anunțurilor
+
+Citește setările și prețurile înainte de activare. Fiecare metodă din exemplu face o cerere separată. Metodele comentate modifică date sau pot genera costuri. Folosește doar acțiunea aprobată de operator.
+
+```php
+$api = app(\Nikba\Nine\Client::class);
+$schedule = $api->autorepublisher($id);
+$labels = $api->label($id);
+$booster = $api->boosterSettings($id);
+
+$week = ['monday' => ['enabled' => true, 'times' => ['09:00', '15:30']]];
+// $api->setAutorepublisher($id, true, $week);
+// $api->setAutorepublisher($id, false);
+// $api->applyLabel($id, $labelId, 3);
+// $api->removeLabel($id);
+// $api->setBoosterSettings($id, clickPrice: 150, dailyLimit: 2000, period: 7);
+// $api->pauseBooster($id);
+// $api->startPackage($id, 'lite', autoRenew: false);
+```
+
+- `setAutorepublisher` acceptă zilele săptămânii în engleză cu litere mici, de la `monday` până la `sunday`. Activează cel puțin o zi cu o oră în format HH:MM sau HH:MM:SS. Verifică fusul orar al contului. Fiecare republicare programată se taxează.
+- Alege ID-ul etichetei din `available_options.label`. Durata poate fi 1, 3 sau 7 zile, implicit 3. Un anunț are cel mult o etichetă activă.
+- Booster necesită un anunț public fără pachet activ. Sumele sunt numere întregi în **bani**. 100 de bani înseamnă 1 MDL. Costul pe clic este 100–700, iar limita zilnică trebuie să fie cel puțin 1000 și să acopere un clic. Perioade acceptate în zile — 1, 3, 7, 14, 21, 30, 45, 60, 999. Retrimiterea setărilor după pauză reactivează promovarea. La HTTP 500, verifică starea în cont înainte de orice modificare.
+- Pachetele sunt `lite`, `plus` și `turbo`. Reînnoirea automată este oprită implicit. Folosește explicit `true` numai pentru reînnoire autorizată.
+- `NINE_ALLOW_PAID=true` permite activările taxabile. Cu valoarea `false` poți opri programarea, elimina eticheta și suspenda Booster. Schimbarea setării locale nu oprește serviciile deja active pe 999.md.
+
+### Mesaje și webhook CRM
+
+Metodele CRM folosesc contul business și sunt independente de `NINE_ALLOW_PAID`. Autorizează fiecare acțiune în aplicația ta. Nu înregistra în loguri URL-ul webhook-ului, credențialele sau conversațiile.
+
+```php
+$api = app(\Nikba\Nine\Client::class);
+$events = ['chat', 'event'];
+// $api->createCrmWebhook('generic', $events, $hookUrl, $secret);
+// $current = $api->crmWebhook();
+// $api->updateCrmWebhook($current['crm_type'], $events, $current['hook_url'], $current['credentials']);
+// $api->deleteCrmWebhook();
+// $receipt = $api->sendCrmMessage($channelId, $senderUserId, $text);
+```
+
+- Există cel mult un webhook pe cont. `crmWebhook()` poate arunca `ApiException` cu status 404 dacă nu există. Pentru creare, folosește HTTPS și unul dintre tipurile `generic`, `bitrix24`, `pipedrive`, `amocrm`, `zoho`. Selectează cel puțin unul dintre evenimentele `chat` și `event`.
+- `updateCrmWebhook()` înlocuiește configurația completă. Trimite exact valoarea mascată din GET pentru a păstra secretul, un secret nou pentru înlocuire sau `''` pentru eliminare. Ștergerea reușită întoarce HTTP 204 și metoda nu returnează date.
+- Aplicația ta implementează endpointul care primește POST cu `event_type`, `user_id`, `timestamp` și `data`. Pentru chat, folosește `data.channel_id` și ID-ul expeditorului autorizat din contul CRM. Pentru evenimentele de cont, `data.ad_id` poate lipsi.
+- `sendCrmMessage()` returnează `msg_id` și `sent_at`. Nu retrimite automat mesajele. La 403 verifică permisiunile, la 409 verifică duplicatul, iar la 429 respectă `retryAfter`.
 
 ## Erori și recuperare
 

@@ -1,6 +1,6 @@
 ---
 name: laravel-999
-description: Integrate nikba/laravel-999 into Laravel 12 or 13 apps. Use for 999.md catalog discovery, Eloquent mapping, previews, uploads, synchronization, and troubleshooting duplicate listings or HTTP 429 errors.
+description: Integrate nikba/laravel-999 into Laravel 12 or 13 apps. Use for 999.md catalog discovery, Eloquent mapping, previews, uploads, synchronization, paid promotions, CRM chat and webhook setup, and troubleshooting duplicate listings or HTTP 429 errors.
 ---
 
 # Integrate the 999.md Partners API
@@ -9,7 +9,7 @@ Work in the consuming Laravel project. Respond in the developer's language. Insp
 
 ## Set up only what the integration needs
 
-- Check `composer show nikba/laravel-999` and `php artisan --version`. If missing and the task includes installation, run `composer require nikba/laravel-999:^1.1.1`. Laravel auto-discovers the provider. Use `php artisan vendor:publish --tag=nine-config` if custom configuration is needed. Preserve existing settings.
+- Check `composer show nikba/laravel-999` and `php artisan --version`. If missing and the task includes installation, run `composer require nikba/laravel-999:^1.2.0`. Laravel auto-discovers the provider. Use `php artisan vendor:publish --tag=nine-config` if custom configuration is needed. Preserve existing settings.
 - Document empty `NINE_API_KEY`, stable `NINE_ACCOUNT`, `NINE_LANG=ro` or `ru`, and `NINE_ALLOW_PAID=false` in the app's environment template. Read credentials from server configuration. Never print secrets, log Authorization headers, or include tokens in fixtures, code, job payloads or chat. The key is the Basic Auth username with an empty password. The local account alias is separate.
 - For persistent synchronization, publish `nine-migrations` and inspect pending migrations before applying them in the intended environment. Preview-only integration needs no publication table. For multiple accounts bind a separate client per tenant with the correct key and account alias. Avoid changing shared configuration inside long-lived workers.
 
@@ -53,6 +53,18 @@ Keep preview and mutation paths separate. Use the project's policies and validat
 - Use `app(\Nikba\Nine\Publisher::class)->sync($source, $draft)` after transaction commit. Use a stable source such as tenant, model type and immutable primary key. Changing it can create another paid listing. The first sync creates, later syncs patch. Before enabling paid sync, check for manually published listings missing a local link. Reconciliation only works for pending reservations. A direct `create()` bypasses tracking.
 - Do not replay a paid request after an ambiguous response. When a pending reservation has a null advert ID, verify the worker has stopped and identify the exact remote listing before using `reconcile($source, $id)`. Never guess from the title alone. Do not remove a reservation just to unblock a job.
 - For 1.1+, use a shared lock-capable cache across workers. Catch `Nikba\Nine\ApiException` with status 429 and defer reads by `retryAfter` seconds. Never loop on 429. Avoid automatic job retries of paid actions.
+
+## Promotions and CRM in 1.2.0+
+
+Use the installed guide for arguments and allowed values. Read the advert and relevant settings before changing promotions. Confirm the target and scope of any live activation, including price, duration, recurring fees and renewal. Do not enable paid calls for a test. The local paid flag does not cancel services already running.
+
+- Read `autorepublisher($id)`. Enable `setAutorepublisher` with lowercase weekdays and at least one enabled time slot after checking the time zone. Each run costs money. Pass false to stop.
+- Use `label` to inspect availability and price before `applyLabel`. Choose 1, 3 or 7 days. Use `removeLabel` to stop.
+- Check `boosterSettings` and verify a public advert without an active package. `setBoosterSettings` starts or resumes promotion. Use integer bani, 100–700 per click and at least 1000 daily. On 500, keep the prior state unknown and avoid starting another campaign. Use `pauseBooster` to pause.
+- `startPackage` purchases lite, plus or turbo. Keep autoRenew false unless recurring renewal is explicitly requested.
+- CRM writes are independent of the paid flag. Only send an authorized message to a verified existing channel with `sendCrmMessage`. Do not retry 403 or 409, or replay uncertain sends.
+- One webhook per business account. Read `crmWebhook` before changing it. A 404 can indicate no webhook. Use `createCrmWebhook` for a new approved HTTPS destination and select chat and/or event. `updateCrmWebhook` replaces the full object. Preserve the masked credentials returned by GET unless replacement or removal was requested. An empty string clears the secret. `deleteCrmWebhook` expects HTTP 204. Keep credentials, URLs and message content out of logs.
+- The host app handles incoming HTTP POSTs. Verify the intended account and authenticate the request using the integration's agreed mechanism before processing. Validate event_type, user_id, timestamp and data. For chat use data.channel_id and an authorized sender identity. For account events allow a missing ad_id. Separate webhook ingestion from outgoing replies and prevent duplicate processing.
 
 ## Verify and deliver
 

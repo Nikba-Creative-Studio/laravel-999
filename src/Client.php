@@ -12,6 +12,9 @@ use LogicException;
 
 final class Client
 {
+    use ManagesCrm;
+    use ManagesPromotions;
+
     private Repository $cache;
 
     private RequestBudget $budget;
@@ -79,9 +82,9 @@ final class Client
         return $data;
     }
 
-    private function localizedRequest(): PendingRequest
+    private function localizedRequest(array $query = []): PendingRequest
     {
-        return $this->request()->withQueryParameters(['lang' => $this->config['lang']]);
+        return $this->request()->withQueryParameters(['lang' => $this->config['lang']] + $query);
     }
 
     /** Return a separate client that refreshes catalog entries on every lookup. */
@@ -228,11 +231,19 @@ final class Client
         return $this->identifier($result['advert']['id'] ?? null);
     }
 
-    private function success(Response $response): void
+    private function checked(Response $response, callable $valid): array
     {
-        if (($this->read($response)['success'] ?? null) !== true) {
-            throw new ApiException($response->status(), 'invalid_response', 'Missing success confirmation');
+        $data = $this->read($response);
+        if (! $valid($data)) {
+            throw new ApiException($response->status(), 'invalid_response', 'Unexpected 999.md response structure');
         }
+
+        return $data;
+    }
+
+    private function success(Response $response): array
+    {
+        return $this->checked($response, static fn (array $data) => ($data['success'] ?? null) === true);
     }
 
     public function update(string $id, array $features): void

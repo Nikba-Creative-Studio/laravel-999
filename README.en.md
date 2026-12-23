@@ -9,7 +9,7 @@ Laravel 12 requires PHP 8.2 or later. Laravel 13 requires PHP 8.3 or later. We t
 ## Install with Composer
 
 ```bash
-composer require nikba/laravel-999:^1.1.1
+composer require nikba/laravel-999:^1.2.0
 php artisan vendor:publish --tag=nine-config
 php artisan vendor:publish --tag=nine-migrations
 php artisan migrate
@@ -22,6 +22,12 @@ To install directly from GitHub, run this before `composer require`.
 ```bash
 composer config repositories.nine vcs https://github.com/Nikba-Creative-Studio/laravel-999.git
 ```
+
+## Upgrade to 1.2.0
+
+From 1.1.1, run `composer require nikba/laravel-999:^1.2.0`. Version 1.2.0 adds no migrations. If upgrading from before 1.1.1, also apply the migration described below. Review local skill customizations before updating your copy.
+
+The package covers the 29 operations in the [Partners API specification](https://partners-api.999.md/api/scalar/spec) checked for this release. Contract tests use simulated responses. On fresh installations, configure the key before running the calls below.
 
 ## Upgrade to 1.1.1
 
@@ -175,6 +181,51 @@ $page = $api->adverts(1, 30, ['public', 'hidden']);
 ```
 
 `update()` checks the structure of partial changes. Only field 1640 accepts null to remove the old price. `$api->republish($id)` is a separate paid action. Calling `$api->create($draft)` directly bypasses local tracking and can create duplicates. Disabling paid actions still allows edits, uploads and visibility changes.
+
+### Advert promotion
+
+Read the settings and pricing before activation. Each method below makes a separate request. Commented calls change account data or may incur charges. Run only the action authorized by the operator.
+
+```php
+$api = app(\Nikba\Nine\Client::class);
+$schedule = $api->autorepublisher($id);
+$labels = $api->label($id);
+$booster = $api->boosterSettings($id);
+
+$week = ['monday' => ['enabled' => true, 'times' => ['09:00', '15:30']]];
+// $api->setAutorepublisher($id, true, $week);
+// $api->setAutorepublisher($id, false);
+// $api->applyLabel($id, $labelId, 3);
+// $api->removeLabel($id);
+// $api->setBoosterSettings($id, clickPrice: 150, dailyLimit: 2000, period: 7);
+// $api->pauseBooster($id);
+// $api->startPackage($id, 'lite', autoRenew: false);
+```
+
+- `setAutorepublisher` takes lowercase English weekdays from `monday` through `sunday`. Enable at least one day with a time in HH:MM or HH:MM:SS format. Check the account time zone. Each scheduled republication is charged.
+- Choose the label ID from `available_options.label`. Duration is 1, 3 or 7 days and defaults to 3. Only one label can be active per advert.
+- Booster requires a public advert with no active package. Prices are integers in **bani**. 100 bani equals 1 MDL. The click price is 100–700 and the daily limit must be at least 1000 and cover a click. Allowed periods in days are 1, 3, 7, 14, 21, 30, 45, 60 and 999. Resubmitting settings after a pause resumes promotion. On HTTP 500, check the account state before changing anything.
+- Packages are `lite`, `plus` or `turbo`. Automatic renewal defaults to off. Pass `true` only when renewal is authorized.
+- `NINE_ALLOW_PAID=true` permits paid activations. With `false`, you can still disable a schedule, remove a label and pause Booster. Changing the local flag does not stop services already active on 999.md.
+
+### CRM messages and webhooks
+
+CRM calls use the business account and operate independently of `NINE_ALLOW_PAID`. Authorize each action in your app. Keep webhook URLs, credentials and conversations out of logs.
+
+```php
+$api = app(\Nikba\Nine\Client::class);
+$events = ['chat', 'event'];
+// $api->createCrmWebhook('generic', $events, $hookUrl, $secret);
+// $current = $api->crmWebhook();
+// $api->updateCrmWebhook($current['crm_type'], $events, $current['hook_url'], $current['credentials']);
+// $api->deleteCrmWebhook();
+// $receipt = $api->sendCrmMessage($channelId, $senderUserId, $text);
+```
+
+- Each account has at most one webhook. `crmWebhook()` may throw `ApiException` with status 404 if none exists. Use HTTPS with one of `generic`, `bitrix24`, `pipedrive`, `amocrm`, `zoho`. Subscribe to at least one of `chat` and `event`.
+- `updateCrmWebhook()` replaces the entire configuration. Pass the exact masked GET value to retain credentials, a new secret to replace them or `''` to remove them. Successful deletion returns HTTP 204 and the method returns no data.
+- Your application implements the endpoint receiving POST requests with `event_type`, `user_id`, `timestamp` and `data`. For chat, use `data.channel_id` and the authorized sender ID from the CRM account. Account events may omit `data.ad_id`.
+- `sendCrmMessage()` returns `msg_id` and `sent_at`. Avoid automatic resends. Check permissions for 403, check for duplicates on 409 and respect `retryAfter` on 429.
 
 ## Errors and recovery
 

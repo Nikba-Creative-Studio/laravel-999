@@ -2,6 +2,10 @@
 
 Am comparat commitul `9996533` cu [documentația 999.md](https://partners-api.999.md/api/documentation), [specificația Swagger](https://partners-api.999.md/api/scalar/spec), ghidurile RO, RU, EN și skillul inclus. Am verificat cataloagele și forma datelor de editare prin cinci cereri GET. Toate scrierile din teste au folosit HTTP simulat. Am folosit PHP 8.5, Laravel 12 și 13, Testbench și SQLite în memorie.
 
+## Acoperire în v1.2.0
+
+Toate cele 29 de operațiuni din specificația verificată sunt implementate. Testul de contract verifică rutele, metodele, autentificarea, limba și parametrii cu răspunsuri simulate. În testele GET cu un anunț real, programul și etichetele au fost disponibile. Booster a răspuns cu HTTP 500, iar CRM cu 404 la citirea webhook-ului. Nu am testat activări sau mesaje pe contul real pentru acest release.
+
 ## Rezolvare în v1.1.1
 
 Acesta este raportul inițial pentru v1.1.0. În v1.1.1 toate cele șase cazuri de mai jos sunt rezolvate. Testele aferente se află în [RegressionTest](../tests/RegressionTest.php) și [UpgradeTest](../tests/UpgradeTest.php). Verificarea opțională Swagger acoperă cele 15 operațiuni implementate și parametrul de limbă. Pentru actualizare urmează [ghidul de migrare](../README.md). Cele 14 operațiuni suplimentare rămân în afara acestei versiuni.
@@ -42,7 +46,7 @@ Pe fiecare versiune Laravel au trecut cele 22 de teste existente. Dintre cele 9 
 
 Exemplul curent al pachetului folosește o combinație validă. Exemplul din descrierea oficială pentru creare combină 270 / 1401 cu oferta 776, care a răspuns cu 404 la verificarea anterioară. Selectează tipul din catalogul subcategoriei. Imaginile sunt opționale în a treia schemă.
 
-## Acoperirea funcțională
+## Acoperirea funcțională în v1.1.0 și v1.1.1
 
 Specificația conține 29 de combinații metodă–rută. Cele 15 implementate acoperă catalogul, contul, imaginile și ciclul principal al anunțului. Restul de 14 sunt extensii ale domeniului inițial.
 

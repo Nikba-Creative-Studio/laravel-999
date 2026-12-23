@@ -29,7 +29,20 @@ final class ContractAuditTest extends TestCase
         }
         $spec = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
         $schema = ['features_groups' => [['features' => [['id' => '12', 'type' => 'textbox_text', 'required' => true]]]]];
-        Http::fake(fn () => Http::response($schema + ['categories' => [], 'subcategories' => [], 'offer_types' => [], 'options' => [], 'cash' => 0, 'phone_numbers' => [], 'adverts' => [], 'id' => '42', 'featuresGroups' => [], 'advert' => ['id' => '42'], 'success' => true, 'image_id' => 'image.jpg']));
+        $hook = ['crm_type' => 'generic', 'events' => ['chat'], 'hook_url' => 'https://example.org/hook', 'credentials' => '***'];
+        $ok = ['success' => true];
+        Http::fakeSequence()
+            ->push(['categories' => []])->push(['subcategories' => []])->push(['offer_types' => []])
+            ->push(['options' => []])->push(['cash' => 0])->push(['phone_numbers' => []])
+            ->push(['adverts' => []])->push(['id' => '42'])->push(['featuresGroups' => []])
+            ->push(['image_id' => 'image.jpg'])->push($schema)->push(['advert' => ['id' => '42']])
+            ->push($ok)->push($ok)->push($ok)
+            ->push(['enabled' => false, 'schedule' => null])->push($ok + ['action' => 'autorepublisher start'])
+            ->push(['available_options' => [], 'settings' => ['state' => 'inactive']])
+            ->push(['settings' => ['state' => 'active']])->push(['settings' => ['state' => 'inactive']])
+            ->push(['state' => 'inactive', 'ad_id' => '42'])->push($ok)->push($ok)->push($ok)
+            ->push(['msg_id' => 123, 'sent_at' => '2026-12-23T12:00:00Z'])
+            ->push($hook)->push($hook)->push($hook)->push('', 204);
         $c = app(Client::class);
         $c->categories();
         $c->subcategories(2);
@@ -46,17 +59,34 @@ final class ContractAuditTest extends TestCase
         $c->update('42', $draft->features);
         $c->visibility('42', false);
         $c->republish('42');
+        $c->autorepublisher('42');
+        $c->setAutorepublisher('42', true, ['monday' => ['enabled' => true, 'times' => ['10:30']]]);
+        $c->label('42');
+        $c->applyLabel('42', 5, 7);
+        $c->removeLabel('42');
+        $c->boosterSettings('42');
+        $c->setBoosterSettings('42', 100, 1000, 7);
+        $c->pauseBooster('42');
+        $c->startPackage('42', 'lite');
+        $c->sendCrmMessage('channel', 'sender', 'Message');
+        $c->crmWebhook();
+        $c->createCrmWebhook('generic', ['chat'], $hook['hook_url'], 'test');
+        $c->updateCrmWebhook('generic', ['chat'], $hook['hook_url'], $hook['credentials']);
+        $c->deleteCrmWebhook();
         $covered = [];
         $langs = [];
-        foreach (Http::recorded() as [$r]) {
+        foreach (Http::recorded() as [$r,$response]) {
             $this->assertTrue($r->hasHeader('Authorization', 'Basic '.base64_encode('fixture:')));
             $this->assertStringStartsWith('https://'.$spec['host'].'/', $r->url());
             $path = str_replace(['/adverts/42', '/categories/2', '/subcategories/19'], ['/adverts/{adId}', '/categories/{categoryID}', '/subcategories/{subcategoryID}'], parse_url($r->url(), PHP_URL_PATH));
             $operation = $spec['paths'][$path][strtolower($r->method())] ?? null;
             $this->assertNotNull($operation, $path);
             $key = $r->method().' '.$path;
+            $this->assertArrayHasKey($response->status(), $operation['responses'], $key);
             $covered[$key] = true;
             parse_str(parse_url($r->url(), PHP_URL_QUERY) ?? '', $query);
+            $allowed = array_column(array_filter($operation['parameters'] ?? [], fn ($p) => $p['in'] === 'query'), 'name');
+            $this->assertSame([], array_diff(array_keys($query), $allowed), $key);
             foreach ($operation['parameters'] ?? [] as $p) {
                 if ($p['name'] === 'lang' && ($query['lang'] ?? null) !== 'ru') {
                     $langs[] = $key;
@@ -81,6 +111,8 @@ final class ContractAuditTest extends TestCase
         }
         $missing = [];
         foreach ($spec['paths'] as $path => $operations) {
+            $allowed = array_column(array_filter($operation['parameters'] ?? [], fn ($p) => $p['in'] === 'query'), 'name');
+            $this->assertSame([], array_diff(array_keys($query), $allowed), $key);
             foreach ($operations as $method => $op) {
                 $key = strtoupper($method).' '.$path;
                 if (! isset($covered[$key])) {
@@ -90,6 +122,8 @@ final class ContractAuditTest extends TestCase
         }
         fwrite(STDOUT, json_encode(['covered' => count($covered), 'missing' => $missing, 'lang_missing' => $langs], JSON_UNESCAPED_SLASHES).PHP_EOL);
         $this->assertSame([], $langs);
-        $this->assertCount(15, $covered);
+        $this->assertSame([], $missing);
+        $this->assertCount(29, $covered);
+        Http::assertSentCount(29);
     }
 }
