@@ -1,5 +1,7 @@
 # Nikba · Laravel 999.md
 
+[Română](https://github.com/Nikba-Creative-Studio/laravel-999/blob/main/README.md) · [Русский](https://github.com/Nikba-Creative-Studio/laravel-999/blob/main/README.ru.md) · [English](https://github.com/Nikba-Creative-Studio/laravel-999/blob/main/README.en.md)
+
 Pachet Composer pentru publicarea anunțurilor dintr-o aplicație Laravel prin [Partners API](https://partners-api.999.md/api/documentation). Include client HTTP, mapare din Eloquent sau array, validare după catalog și sincronizare cu o evidență locală. Interfața de administrare și autorizarea operatorilor rămân în aplicația clientului.
 
 Compatibil cu Laravel 12 și 13. Versiunea minimă este Laravel 12 cu PHP 8.2. Laravel 13 necesită PHP 8.3 sau mai nou. Ambele versiuni au fost testate cu PHP 8.5 și SQLite.
