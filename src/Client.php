@@ -7,6 +7,7 @@ use Illuminate\Cache\Repository;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Sleep;
 use InvalidArgumentException;
 use LogicException;
 
@@ -20,6 +21,17 @@ final class Client
     private RequestBudget $budget;
 
     private bool $refresh = false;
+
+    private bool $pace = false;
+
+    /** @internal Only wait before a request. Never replay an HTTP call. */
+    public function paced(): self
+    {
+        $client = clone $this;
+        $client->pace = true;
+
+        return $client;
+    }
 
     public function __construct(private Factory $http, #[\SensitiveParameter] private array $config, ?Repository $cache = null)
     {
@@ -35,6 +47,12 @@ final class Client
         }
     }
 
+    /** @internal */
+    public function withSourceLock(string $reference, \Closure $work): mixed
+    {
+        return $this->cache->getStore()->lock('nine:source:'.$reference, max(300, (int) $this->config['timeout'] * 10))->block(3, $work);
+    }
+
     private function request(): PendingRequest
     {
         $key = trim((string) $this->config['key']);
@@ -42,7 +60,15 @@ final class Client
             throw new LogicException('Missing NINE_API_KEY');
         }
 
-        $this->budget->acquire();
+        try {
+            $this->budget->acquire();
+        } catch (ApiException $e) {
+            if (! $this->pace || $e->reason !== 'local_rate_limit' || ! $e->retryAfter || $e->retryAfter > 30) {
+                throw $e;
+            }
+            Sleep::for($e->retryAfter)->seconds();
+            $this->budget->acquire();
+        }
 
         return $this->http->baseUrl('https://partners-api.999.md')
             ->acceptJson()->withBasicAuth($key, '')->withoutRedirecting()

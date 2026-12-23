@@ -9,13 +9,13 @@ Laravel 12 requires PHP 8.2 or later. Laravel 13 requires PHP 8.3 or later. We t
 ## Install with Composer
 
 ```bash
-composer require nikba/laravel-999:^1.2.0
+composer require nikba/laravel-999:^1.3.0
 php artisan vendor:publish --tag=nine-config
 php artisan vendor:publish --tag=nine-migrations
 php artisan migrate
 ```
 
-Laravel discovers the service provider automatically. Only `Publisher` requires the migration.
+Laravel discovers the service provider automatically. The migrations are required for tracked publication, import, synchronization and history.
 
 To install directly from GitHub, run this before `composer require`.
 
@@ -23,11 +23,80 @@ To install directly from GitHub, run this before `composer require`.
 composer config repositories.nine vcs https://github.com/Nikba-Creative-Studio/laravel-999.git
 ```
 
-## Upgrade to 1.2.0
+## Upgrade to 1.3.0
 
-From 1.1.1, run `composer require nikba/laravel-999:^1.2.0`. Version 1.2.0 adds no migrations. If upgrading from before 1.1.1, also apply the migration described below. Review local skill customizations before updating your copy.
+Pause synchronization. Run the installation commands above, including publishing migrations without `--force`. Review pending migrations before `php artisan migrate`. Migration 000003 preserves links, adds two columns and creates `nine_inventory` and `nine_history`. The first sync of an older link sends the data again because it has no previous payload fingerprint. Refresh configuration and restart workers after migrating. For upgrades from before 1.1.1, also check for duplicates before migrating.
 
-The package covers the 29 operations in the [Partners API specification](https://partners-api.999.md/api/scalar/spec) checked for this release. Contract tests use simulated responses. On fresh installations, configure the key before running the calls below.
+### Import and link
+
+```bash
+php artisan nine:import --page=1 --size=30
+php artisan nine:import --all --state=public --state=hidden
+```
+
+Import reads pages via GET and upserts a summary per account and advert ID with title, price, state, catalog and expiry. Inventory reflects the last import. Missing rows are retained. Import neither creates local products nor guesses associations by title. On 429 resume at the reported page with the same filters. Replace sample IDs with verified IDs from the account.
+
+```bash
+php artisan nine:import --source=product:42 --id=123456789
+```
+
+This command checks ownership via GET and links the advert locally to `product:42` without publishing. Repeating the same link is safe. Review conflicts and pending reservations separately. For an uncertain POST use `reconcile()`. Resolve `Importer` from the container to use `page()`, `link()` and `inventory()`.
+
+### Automatic synchronization
+
+Adapt the [sample adapter](examples/ProductAdapter.php) in `app/Nine/ProductAdapter.php` to the application's attributes and authorization rules. The sample expects a numeric ID, 999.md option IDs as strings, an integer price in MDL and previously uploaded image IDs. For multiple tenants include the tenant in the source key and isolate the account, key and workers. Configure the `SyncAdapter` implementation in `.env` or bind it in the container.
+
+```dotenv
+NINE_ADAPTER=App\Nine\ProductAdapter
+NINE_AUTO_SYNC=false
+NINE_QUEUE=nine
+```
+
+`sources()` streams stable keys. `resolve()` reads the current product at execution time and returns an `Advert` to sync, `SyncAction::Skip` to leave it alone or `SyncAction::Hide` for out-of-stock products. Keep uploads and publication out of the adapter. The package hides public listings only and restores visibility only after its own confirmed hide. Omitting a field preserves it on 999.md.
+
+For save events, add the example trait and method to your model and set `NINE_AUTO_SYNC=true` after checking links. Jobs run after commit. Deletes and mass SQL updates do not trigger `saved`. For periodic checks, register the separate schedule in `routes/console.php` and enable Laravel's scheduler.
+
+```php
+// App\Models\Product
+class Product extends \Illuminate\Database\Eloquent\Model
+{
+    use \Nikba\Nine\SyncsWithNine;
+
+    public function nineSource(): string
+    {
+        return 'product:'.$this->getKey();
+    }
+}
+```
+
+```php
+// routes/console.php
+\Illuminate\Support\Facades\Schedule::command('nine:sync --all --queue')
+    ->hourly()->withoutOverlapping();
+```
+
+### Bulk operations and history
+
+```bash
+php artisan nine:sync product:42 product:57
+php artisan nine:sync --all --queue
+php artisan queue:work --queue=nine
+php artisan nine:history --source=product:42
+php artisan nine:history --batch=YOUR_BATCH_UUID --limit=50
+```
+
+Without `--create`, unlinked sources are skipped even when paid actions are allowed. Creation via `nine:sync` requires both `--create` and `NINE_ALLOW_PAID=true`. Check existing listings first. `Publisher::sync()` retains its explicit create-or-update behavior. The manager compares against the last successful payload and does not detect manual edits on the platform. Use `--force` to resend data.
+
+Use an asynchronous queue connection and shared lock-capable cache. The `sync` driver runs immediately. Each source gets a separate job. The dispatched count measures submissions, not confirmed updates. On 429, jobs without creation may be deferred for up to 10 attempts. Creation-enabled jobs have one attempt. During imports and batches a locally throttled request may wait once for up to 30 seconds before sending. Size worker timeouts and `retry_after` accordingly.
+
+```php
+$manager = app(\Nikba\Nine\SyncManager::class);
+$batch = $manager->bulk(['product:42', 'product:57'], queue: true);
+$history = app(\Nikba\Nine\History::class)->entries(batch: $batch['batch'])->limit(50)->get();
+$inventory = app(\Nikba\Nine\Importer::class)->inventory()->paginate(30);
+```
+
+History covers imports, linking, sync and reconciliation with status, source, advert ID, batch and error code when applicable. Direct `Client` calls are outside this history. Keep personal data out of source keys. Define retention in the application. If a create attempt is marked `uncertain`, verify the account before any retry.
 
 ## Upgrade to 1.1.1
 

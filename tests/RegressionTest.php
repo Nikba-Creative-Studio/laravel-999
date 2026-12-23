@@ -91,7 +91,9 @@ final class RegressionTest extends TestCase
 
     public function test_one_remote_listing_cannot_be_linked_to_two_products_by_accident(): void
     {
-        (require glob(__DIR__.'/../database/migrations/*.php')[0])->up();
+        foreach (glob(__DIR__.'/../database/migrations/*.php') as $file) {
+            (require $file)->up();
+        }
         foreach (['p1', 'p2'] as $source) {
             DB::table('nine_publications')->insert(['account' => 'default', 'source' => $source, 'reference' => hash('sha256', json_encode(['default', $source])), 'catalog' => '2/19/776', 'advert_id' => $source === 'p1' ? '42' : null]);
         }

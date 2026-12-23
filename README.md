@@ -9,13 +9,13 @@ Compatibil cu Laravel 12 și 13. Versiunea minimă este Laravel 12 cu PHP 8.2. L
 ## Instalare prin Composer
 
 ```bash
-composer require nikba/laravel-999:^1.2.0
+composer require nikba/laravel-999:^1.3.0
 php artisan vendor:publish --tag=nine-config
 php artisan vendor:publish --tag=nine-migrations
 php artisan migrate
 ```
 
-Providerul se înregistrează automat. Migrarea este necesară doar pentru `Publisher`.
+Providerul se înregistrează automat. Migrările sunt necesare pentru publicare cu evidență locală, import, sincronizare și istoric.
 
 Pentru instalare direct din GitHub, înainte de `composer require`, rulează
 
@@ -23,11 +23,80 @@ Pentru instalare direct din GitHub, înainte de `composer require`, rulează
 composer config repositories.nine vcs https://github.com/Nikba-Creative-Studio/laravel-999.git
 ```
 
-## Actualizare la 1.2.0
+## Actualizare la 1.3.0
 
-De la 1.1.1 rulează `composer require nikba/laravel-999:^1.2.0`. Versiunea 1.2.0 nu adaugă migrări. Dacă folosești o versiune mai veche de 1.1.1, aplică și migrarea de mai jos. Actualizează copia skillului după ce verifici eventualele personalizări.
+Oprește temporar sincronizările. Rulează comenzile de instalare de mai sus, inclusiv publicarea migrărilor fără `--force`. Verifică migrările în așteptare înainte de `php artisan migrate`. Migrarea 000003 păstrează asocierile, adaugă două coloane și creează `nine_inventory` și `nine_history`. La prima sincronizare a unei asocieri vechi, modulul trimite din nou datele, deoarece încă nu are amprenta ultimei versiuni. Reîncarcă configurația și repornește workerii după migrare. Dacă vii de la o versiune anterioară 1.1.1, verifică și duplicatele înainte de migrare.
 
-Pachetul acoperă cele 29 de operațiuni din [specificația Partners API](https://partners-api.999.md/api/scalar/spec) verificată pentru această versiune. Testele de contract folosesc răspunsuri simulate. Pentru instalările noi, configurează cheia înainte de apelurile de mai jos.
+### Import și asociere
+
+```bash
+php artisan nine:import --page=1 --size=30
+php artisan nine:import --all --state=public --state=hidden
+```
+
+Importul citește paginile prin GET și inserează sau actualizează un rezumat per cont și ID cu titlu, preț, stare, catalog și expirare. Inventarul este o fotografie la momentul importului. Nu șterge înregistrări lipsă, nu creează produse și nu asociază automat după titlu. La 429 reia importul de la pagina indicată, cu aceleași filtre. Înlocuiește ID-urile din exemple cu cele verificate în cont.
+
+```bash
+php artisan nine:import --source=product:42 --id=123456789
+```
+
+Ultima comandă verifică anunțul prin GET și îl leagă local de `product:42`. Nu publică. Repetarea aceleiași asocieri este permisă. Conflictele și rezervările în așteptare trebuie verificate separat. Pentru un POST incert folosește `reconcile()`. În PHP ai `Importer::page()`, `link()` și `inventory()` pe instanța din container.
+
+### Sincronizare automată
+
+Adaptează [exemplul de adaptor](examples/ProductAdapter.php) în `app/Nine/ProductAdapter.php`. Folosește atributele și permisiunile site-ului. Exemplul presupune un ID numeric, opțiuni 999.md ca șiruri, preț întreg în MDL și o listă de imagini deja încărcate. Pentru mai mulți clienți include identificatorul clientului în sursă și izolează contul, cheia și workerii. Configurează în `.env` clasa care implementează `SyncAdapter` sau înregistreaz-o în container.
+
+```dotenv
+NINE_ADAPTER=App\Nine\ProductAdapter
+NINE_AUTO_SYNC=false
+NINE_QUEUE=nine
+```
+
+`sources()` furnizează chei stabile. `resolve()` recitește produsul la execuție și întoarce `Advert` pentru sincronizare, `SyncAction::Skip` pentru a nu interveni sau `SyncAction::Hide` pentru stoc epuizat. Nu publica și nu încărca imagini în adaptor. Modulul ascunde doar anunțuri publice și restabilește vizibilitatea numai dacă el a confirmat ascunderea. Omiterea unui câmp îl păstrează pe 999.md.
+
+Pentru actualizare la salvare, adaugă în model metodele din exemplu și setează `NINE_AUTO_SYNC=true` după verificarea asocierilor. Jobul pornește după confirmarea tranzacției. Ștergerile și actualizările SQL în masă nu declanșează evenimentul `saved`. Pentru verificări periodice poți înregistra separat exemplul din `routes/console.php` și activa schedulerul Laravel.
+
+```php
+// App\Models\Product
+class Product extends \Illuminate\Database\Eloquent\Model
+{
+    use \Nikba\Nine\SyncsWithNine;
+
+    public function nineSource(): string
+    {
+        return 'product:'.$this->getKey();
+    }
+}
+```
+
+```php
+// routes/console.php
+\Illuminate\Support\Facades\Schedule::command('nine:sync --all --queue')
+    ->hourly()->withoutOverlapping();
+```
+
+### Loturi și istoric
+
+```bash
+php artisan nine:sync product:42 product:57
+php artisan nine:sync --all --queue
+php artisan queue:work --queue=nine
+php artisan nine:history --source=product:42
+php artisan nine:history --batch=YOUR_BATCH_UUID --limit=50
+```
+
+Fără `--create`, sursele neasociate sunt ignorate, chiar dacă operațiunile taxabile sunt permise. Crearea prin `nine:sync` necesită atât `--create`, cât și `NINE_ALLOW_PAID=true`. Verifică înainte anunțurile existente. `Publisher::sync()` păstrează comportamentul explicit de creare sau actualizare. Managerul compară datele cu ultima trimitere reușită, fără să detecteze editările manuale de pe platformă. Folosește `--force` pentru a retrimite datele.
+
+Folosește o conexiune de coadă asincronă și un cache partajat cu blocări atomice. Driverul `sync` execută imediat. Fiecare sursă primește un job separat. `dispatched` numără joburile expediate, nu actualizările confirmate. La 429, joburile fără creare pot fi amânate până la 10 încercări. Joburile cu creare au o singură încercare. Pentru import și loturi, modulul poate aștepta o dată până la 30 de secunde înaintea unei cereri limitate local. Dimensionează timpul de execuție al workerului și `retry_after` în consecință.
+
+```php
+$manager = app(\Nikba\Nine\SyncManager::class);
+$batch = $manager->bulk(['product:42', 'product:57'], queue: true);
+$history = app(\Nikba\Nine\History::class)->entries(batch: $batch['batch'])->limit(50)->get();
+$inventory = app(\Nikba\Nine\Importer::class)->inventory()->paginate(30);
+```
+
+Istoricul include operațiunile de import, asociere, sincronizare și reconciliere, cu starea, sursa, ID-ul, lotul și codul de eroare când există. Apelurile directe pe `Client` nu sunt jurnalizate. Nu folosi date personale în cheile sursă. Stabilește perioada de păstrare în aplicație. La creare, starea `uncertain` impune verificarea contului înainte de orice reîncercare.
 
 ## Actualizare la 1.1.1
 

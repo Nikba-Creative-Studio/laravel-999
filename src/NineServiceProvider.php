@@ -10,6 +10,14 @@ final class NineServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/nine.php', 'nine');
+        $this->app->bindIf(SyncAdapter::class, function ($app) {
+            $adapter = $app['config']->get('nine.adapter');
+            if (! is_string($adapter) || ! is_subclass_of($adapter, SyncAdapter::class)) {
+                throw new \LogicException('Set NINE_ADAPTER to a class implementing Nikba\Nine\SyncAdapter');
+            }
+
+            return $app->make($adapter);
+        });
         $this->app->bind(Client::class, fn ($app) => new Client(
             $app->make(Factory::class),
             $app['config']['nine'],
@@ -25,7 +33,7 @@ final class NineServiceProvider extends ServiceProvider
             $skill = __DIR__.'/../skills/laravel-999';
             $this->publishes([$skill => base_path('.agents/skills/laravel-999')], 'nine-skill-codex');
             $this->publishes([$skill.'/SKILL.md' => base_path('.claude/skills/laravel-999/SKILL.md')], 'nine-skill-claude');
-            $this->commands([InspectCommand::class]);
+            $this->commands([InspectCommand::class, ImportCommand::class, SyncCommand::class, HistoryCommand::class]);
         }
     }
 }

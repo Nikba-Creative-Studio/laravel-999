@@ -1,6 +1,6 @@
 ---
 name: laravel-999
-description: Integrate nikba/laravel-999 into Laravel 12 or 13 apps. Use for 999.md catalog discovery, Eloquent mapping, previews, uploads, synchronization, paid promotions, CRM chat and webhook setup, and troubleshooting duplicate listings or HTTP 429 errors.
+description: Integrate nikba/laravel-999 into Laravel 12 or 13 apps. Use for 999.md catalog discovery, Eloquent mapping, previews, uploads, importing existing adverts, Eloquent sync, queues, bulk processing, history, paid promotions, CRM chat and webhook setup, and troubleshooting duplicate listings or HTTP 429 errors.
 ---
 
 # Integrate the 999.md Partners API
@@ -9,7 +9,7 @@ Work in the consuming Laravel project. Respond in the developer's language. Insp
 
 ## Set up only what the integration needs
 
-- Check `composer show nikba/laravel-999` and `php artisan --version`. If missing and the task includes installation, run `composer require nikba/laravel-999:^1.2.0`. Laravel auto-discovers the provider. Use `php artisan vendor:publish --tag=nine-config` if custom configuration is needed. Preserve existing settings.
+- Check `composer show nikba/laravel-999` and `php artisan --version`. If missing and the task includes installation, run `composer require nikba/laravel-999:^1.3.0`. Laravel auto-discovers the provider. Use `php artisan vendor:publish --tag=nine-config` if custom configuration is needed. Preserve existing settings.
 - Document empty `NINE_API_KEY`, stable `NINE_ACCOUNT`, `NINE_LANG=ro` or `ru`, and `NINE_ALLOW_PAID=false` in the app's environment template. Read credentials from server configuration. Never print secrets, log Authorization headers, or include tokens in fixtures, code, job payloads or chat. The key is the Basic Auth username with an empty password. The local account alias is separate.
 - For persistent synchronization, publish `nine-migrations` and inspect pending migrations before applying them in the intended environment. Preview-only integration needs no publication table. For multiple accounts bind a separate client per tenant with the correct key and account alias. Avoid changing shared configuration inside long-lived workers.
 
@@ -53,6 +53,16 @@ Keep preview and mutation paths separate. Use the project's policies and validat
 - Use `app(\Nikba\Nine\Publisher::class)->sync($source, $draft)` after transaction commit. Use a stable source such as tenant, model type and immutable primary key. Changing it can create another paid listing. The first sync creates, later syncs patch. Before enabling paid sync, check for manually published listings missing a local link. Reconciliation only works for pending reservations. A direct `create()` bypasses tracking.
 - Do not replay a paid request after an ambiguous response. When a pending reservation has a null advert ID, verify the worker has stopped and identify the exact remote listing before using `reconcile($source, $id)`. Never guess from the title alone. Do not remove a reservation just to unblock a job.
 - For 1.1+, use a shared lock-capable cache across workers. Catch `Nikba\Nine\ApiException` with status 429 and defer reads by `retryAfter` seconds. Never loop on 429. Avoid automatic job retries of paid actions.
+
+## Import and automation in 1.3.0+
+
+- Pause sync workers, publish `nine-migrations` without forcing overwrites and review pending migrations. The third migration adds inventory, history, a payload fingerprint and visibility tracking. Old links receive a full mapped update on their first sync. Refresh cached configuration and restart workers after deployment.
+- Inspect `nine:import --page=1` or `nine:import --all` when authorized to read and store listing summaries. This updates local inventory without publishing products or linking by title. Verify the exact source, account and remote ID before `nine:import --source=product:42 --id=123456789`. Link existing adverts before enabling any creates. Keep `reconcile()` for pending reservations.
+- Adapt `vendor/nikba/laravel-999/examples/ProductAdapter.php`. Bind `SyncAdapter` or set `NINE_ADAPTER`. Stream stable source keys from `sources()` and fetch fresh scoped data in `resolve()`. Return an Advert for updates, SyncAction::Skip for unknown or ineligible records and SyncAction::Hide only for an explicit stock or visibility rule. Do not publish, upload, save the model or trigger recursive events from the adapter. Automatic restore applies only after a confirmed hide by the package.
+- For opt-in Eloquent synchronization add `SyncsWithNine` and `nineSource(): string` to the model. Enable `NINE_AUTO_SYNC` only when authorized. Queued saves dispatch after commit. Deletes, pivot changes and mass SQL updates may need explicit dispatch. For periodic runs use Laravel's scheduler with `nine:sync --all --queue` only when requested. Avoid double scheduling.
+- Use `SyncManager::run` on an instance for one source and `bulk` for iterables. The manager skips unlinked sources by default. `--create` plus paid permission can charge once per new source. Avoid unattended paid creates. `--force` sends unchanged local data. Local hashes cannot detect remote edits. Do not infer a completed batch from the dispatched count.
+- Choose an asynchronous queue, shared lock-capable cache, stable account context and a worker listening on `NINE_QUEUE`. Allow for network timeouts and local pacing. The worker must resolve the same account as the submitting process. Use `nine:history --batch=UUID` or `--source=KEY` to inspect attempts. Keep raw API data and contact details out of history and keys. Direct Client operations are outside this history. A create marked `uncertain` needs operator reconciliation before any retry.
+- Test repeat imports, link conflicts, disabled paid operations, unchanged saves, transaction rollback, hide/restore, partial batch failure and uncertain outcomes using isolated storage and HTTP fakes.
 
 ## Promotions and CRM in 1.2.0+
 

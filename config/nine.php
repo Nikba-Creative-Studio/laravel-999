@@ -9,5 +9,8 @@ return [
     'catalog_ttl' => (int) env('NINE_CATALOG_TTL', 3600),
     'rate_limit' => (int) env('NINE_RATE_LIMIT', 5),
     'rate_window' => (int) env('NINE_RATE_WINDOW', 10),
+    'adapter' => env('NINE_ADAPTER'),
+    'auto_sync' => env('NINE_AUTO_SYNC', false),
+    'queue' => env('NINE_QUEUE'),
     'timeout' => 30,
 ];
