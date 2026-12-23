@@ -9,7 +9,7 @@ Compatibil cu Laravel 12 și 13. Versiunea minimă este Laravel 12 cu PHP 8.2. L
 ## Instalare prin Composer
 
 ```bash
-composer require nikba/laravel-999:^1.0
+composer require nikba/laravel-999:^1.1.1
 php artisan vendor:publish --tag=nine-config
 php artisan vendor:publish --tag=nine-migrations
 php artisan migrate
@@ -22,6 +22,38 @@ Pentru instalare direct din GitHub, înainte de `composer require`, rulează
 ```bash
 composer config repositories.nine vcs https://github.com/Nikba-Creative-Studio/laravel-999.git
 ```
+
+## Actualizare la 1.1.1
+
+Dacă folosești `Publisher`, oprește temporar sincronizările și rulează din nou comenzile de instalare de mai sus. Publicarea migrărilor adaugă un index unic pe `(account, advert_id)` după `php artisan migrate`. Poți avea mai multe rezervări cu ID nul. Verifică eventualele conflicte înainte de migrare.
+
+```sql
+SELECT account, advert_id, COUNT(*) AS links
+FROM nine_publications
+WHERE advert_id IS NOT NULL
+GROUP BY account, advert_id
+HAVING COUNT(*) > 1
+```
+
+Dacă apar rezultate, migrarea se oprește fără să șteargă date. Verifică manual produsul asociat fiecărui anunț, rezolvă conflictele și reia migrarea. Nu șterge automat legături. Pentru o sursă fără legătură, `sync()` poate crea un anunț taxabil chiar dacă produsul a fost publicat manual. `reconcile()` acceptă doar rezervări în așteptare și refuză anunțurile deja asociate în același cont.
+
+După upgrade, compară skillul instalat cu cel din pachet și actualizează copia locală. Adaugă `--force` la comanda de instalare a skillului numai dacă poți suprascrie varianta existentă.
+
+## Editare și validare
+
+La creare, citește `features_groups[].features[]`. La editare, folosește `featuresGroups[].feature[]`. Pachetul acceptă ID-uri de câmp întregi sau șiruri numerice și le trimite ca șiruri. Trimite doar câmpurile modificate. Exemplul de mai jos pregătește traducerile fără să publice.
+
+```php
+$changes = \Nikba\Nine\Advert::normalize([
+    ['id' => 1336, 'value' => 'Велосипед'],
+    ['id' => 1337, 'value' => 'Bicicletă'],
+], patch: true);
+```
+
+Poți folosi direct 12 pentru titlu și 13 pentru descriere cu valori `ro` și `ru`. Pachetul convertește 1336/1337 în titlu RU/RO și 1338/1339 în descriere RU/RO. Nu combina cele două forme pentru același câmp.
+
+- Folosește URL-uri video HTTP(S), telefoane cu 7–15 cifre și prefix `+` opțional, latitudine între −90 și 90 și longitudine între −180 și 180. Verifică separat numerele în cont.
+- O listă goală validă primită cu `--fresh` înlocuiește lista precedentă. Datele fără structura minimă așteptată declanșează `ApiException` cu motivul `invalid_response`, inclusiv la HTTP 200. Aceste răspunsuri nu intră în cache.
 
 ## Integrare cu agenți AI
 
@@ -107,7 +139,7 @@ $payload = $api->preview($draft);
 Încarcă imaginile noi o singură dată. Salvează ID-ul complet, inclusiv metadatele, în ordinea dorită. Limita documentată este de 1.200 de încărcări pe zi pentru fiecare cont.
 
 ```php
-$stream = Storage::disk('public')->readStream($photo->path);
+$stream = \Illuminate\Support\Facades\Storage::disk('public')->readStream($photo->path);
 if (!is_resource($stream)) {
     throw new RuntimeException('Imagine indisponibilă');
 }

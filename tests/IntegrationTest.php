@@ -20,7 +20,9 @@ final class IntegrationTest extends TestCase
     {
         parent::setUp();
         config(['nine.key' => 'fake-key', 'nine.allow_paid' => true, 'database.default' => 'testing']);
-        (require glob(__DIR__.'/../database/migrations/*.php')[0])->up();
+        foreach (glob(__DIR__.'/../database/migrations/*.php') as $migration) {
+            (require $migration)->up();
+        }
         Http::preventStrayRequests();
     }
 
@@ -48,7 +50,7 @@ final class IntegrationTest extends TestCase
         $this->assertSame('123', app(Publisher::class)->sync('product:5', $this->draft()));
         Http::assertSentCount(3);
         Http::assertSent(fn ($r) => $r->method() === 'POST' && $r->url() === 'https://partners-api.999.md/adverts' && $r->data() === $this->draft()->payload() && $r->hasHeader('Authorization', 'Basic '.base64_encode('fake-key:')));
-        Http::assertSent(fn ($r) => $r->method() === 'PATCH' && str_ends_with($r->url(), '/adverts/123') && $r->data() === ['features' => $this->draft()->features]);
+        Http::assertSent(fn ($r) => $r->method() === 'PATCH' && str_ends_with($r->url(), '/adverts/123?lang=ro') && $r->data() === ['features' => $this->draft()->features]);
     }
 
     public function test_uncertain_result_blocks_another_charge(): void

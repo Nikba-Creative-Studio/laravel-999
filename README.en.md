@@ -9,7 +9,7 @@ Laravel 12 requires PHP 8.2 or later. Laravel 13 requires PHP 8.3 or later. We t
 ## Install with Composer
 
 ```bash
-composer require nikba/laravel-999:^1.0
+composer require nikba/laravel-999:^1.1.1
 php artisan vendor:publish --tag=nine-config
 php artisan vendor:publish --tag=nine-migrations
 php artisan migrate
@@ -22,6 +22,38 @@ To install directly from GitHub, run this before `composer require`.
 ```bash
 composer config repositories.nine vcs https://github.com/Nikba-Creative-Studio/laravel-999.git
 ```
+
+## Upgrade to 1.1.1
+
+If you use `Publisher`, pause synchronization and rerun the installation commands above. Publishing the migrations and running `php artisan migrate` adds a unique index on `(account, advert_id)`. Multiple pending rows with a null ID are allowed. Check for conflicts before migrating.
+
+```sql
+SELECT account, advert_id, COUNT(*) AS links
+FROM nine_publications
+WHERE advert_id IS NOT NULL
+GROUP BY account, advert_id
+HAVING COUNT(*) > 1
+```
+
+If the query returns rows, the migration stops without deleting data. Verify the correct product for each listing, resolve conflicts manually and run the migration again. Avoid automatically removing links. For an unlinked source, `sync()` can create a paid listing even if someone already published the product manually. `reconcile()` accepts pending reservations only and rejects listings already linked in the same account.
+
+After upgrading, compare the installed skill with the bundled version and update the local copy. Add `--force` to the skill installation command only when it is safe to overwrite the current copy.
+
+## Editing and validation
+
+Read `features_groups[].features[]` for creation and `featuresGroups[].feature[]` for editing. The package accepts integer and numeric string feature IDs and sends strings. Submit only changed fields. This example prepares translations without publishing.
+
+```php
+$changes = \Nikba\Nine\Advert::normalize([
+    ['id' => 1336, 'value' => 'Велосипед'],
+    ['id' => 1337, 'value' => 'Bicicletă'],
+], patch: true);
+```
+
+You can use 12 for the title and 13 for the description with `ro` and `ru` values. The package maps 1336/1337 to RU/RO titles and 1338/1339 to RU/RO descriptions. Avoid mixing both formats for the same field.
+
+- Use HTTP(S) video URLs, phone numbers with 7–15 digits and an optional leading `+`, latitude between −90 and 90 and longitude between −180 and 180. Check verified numbers separately against the account.
+- A valid empty list from `--fresh` replaces the old list. A response missing the expected minimum structure raises `ApiException` with reason `invalid_response`, even for HTTP 200. These responses are never cached.
 
 ## AI-assisted integration
 
@@ -107,7 +139,7 @@ $payload = $api->preview($draft);
 Upload each new image once. Store complete IDs including metadata in display order. The documented limit is 1,200 uploads per account per day.
 
 ```php
-$stream = Storage::disk('public')->readStream($photo->path);
+$stream = \Illuminate\Support\Facades\Storage::disk('public')->readStream($photo->path);
 if (!is_resource($stream)) {
     throw new RuntimeException('Image unavailable');
 }

@@ -3,6 +3,7 @@
 namespace Nikba\Nine;
 
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\UniqueConstraintViolationException;
 use LogicException;
 
 final class Publisher
@@ -14,16 +15,24 @@ final class Publisher
     {
         $account = $this->client->account();
         $reference = hash('sha256', json_encode([$account, $source], JSON_THROW_ON_ERROR));
+        $links = $this->db->table('nine_publications')->useWritePdo()->where('account', $account);
+        if ((clone $links)->where('advert_id', $id)->exists()) {
+            throw new LogicException('This advert is already linked to a source in this account');
+        }
         $remote = $this->client->advert($id);
         $catalog = implode('/', [
             $remote['categories']['category']['id'] ?? '',
             $remote['categories']['subcategory']['id'] ?? '',
             $remote['offer_type'] ?? '',
         ]);
-        if ((string) ($remote['id'] ?? '') !== $id || ! $this->db->table('nine_publications')
-            ->where('reference', $reference)->where('catalog', $catalog)->whereNull('advert_id')
-            ->update(['advert_id' => $id, 'updated_at' => now()])) {
-            throw new LogicException('No matching pending publication');
+        try {
+            if ((string) ($remote['id'] ?? '') !== $id || ! $links
+                ->where('reference', $reference)->where('catalog', $catalog)->whereNull('advert_id')
+                ->update(['advert_id' => $id, 'updated_at' => now()])) {
+                throw new LogicException('No matching pending publication');
+            }
+        } catch (UniqueConstraintViolationException $e) {
+            throw new LogicException('This advert was linked concurrently', 0, $e);
         }
     }
 

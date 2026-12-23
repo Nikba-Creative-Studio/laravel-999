@@ -48,23 +48,40 @@ final class Client
 
     private function read(Response $response): array
     {
-        if ($response->status() === 429) {
-            $retry = $this->budget->pause(trim((string) $response->header('Retry-After')));
-            $error = $response->json('error') ?? [];
-            throw new ApiException(429, $error['reason'] ?? 'rate_limited', $error['message'] ?? '999.md rate limit reached', $error['errors'] ?? [], $retry);
-        }
         $data = $response->json();
+        $status = $response->status();
         if (! $response->successful() || ! is_array($data) || isset($data['error']) || ($data['success'] ?? true) === false) {
-            $error = $data['error'] ?? [];
-            throw new ApiException($response->status(), $error['reason'] ?? 'invalid_response', $error['message'] ?? 'Unexpected 999.md response', $error['errors'] ?? []);
+            $error = is_array($data['error'] ?? null) ? $data['error'] : [];
+            $retry = $status === 429 ? $this->budget->pause(trim((string) $response->header('Retry-After'))) : null;
+            throw new ApiException(
+                $status,
+                is_string($error['reason'] ?? null) ? $error['reason'] : ($retry ? 'rate_limited' : 'invalid_response'),
+                is_string($error['message'] ?? null) ? $error['message'] : 'Unexpected 999.md response',
+                is_array($error['errors'] ?? null) ? $error['errors'] : [],
+                $retry,
+            );
         }
 
         return $data;
     }
 
-    private function get(string $path, array $query = []): array
+    private function get(string $path, string $field, array $query = []): array
     {
-        return $this->read($this->request()->get($path, $query + ['lang' => $this->config['lang']]));
+        if ($field !== 'cash') {
+            $query['lang'] = $this->config['lang'];
+        }
+        $response = $this->request()->get($path, $query);
+        $data = $this->read($response);
+        if (! ResponseShape::valid($field, $data[$field] ?? null, $path)) {
+            throw new ApiException($response->status(), 'invalid_response', "Missing or invalid $field in 999.md response");
+        }
+
+        return $data;
+    }
+
+    private function localizedRequest(): PendingRequest
+    {
+        return $this->request()->withQueryParameters(['lang' => $this->config['lang']]);
     }
 
     /** Return a separate client that refreshes catalog entries on every lookup. */
@@ -79,15 +96,15 @@ final class Client
     private function catalog(string $path, string $field, array $query = []): array
     {
         $ttl = (int) ($this->config['catalog_ttl'] ?? 3600);
-        $key = 'nine:catalog:'.hash('sha256', serialize([
+        $key = 'nine:catalog:v2:'.hash('sha256', serialize([
             $this->account(), $this->config['key'], $this->config['lang'], $path, $query,
         ]));
         if ($ttl > 0 && ! $this->refresh && is_array($cached = $this->cache->get($key))) {
             return $cached;
         }
 
-        $data = $this->get($path, $query);
-        if ($ttl > 0 && is_array($data[$field] ?? null) && $data[$field] !== []) {
+        $data = $this->get($path, $field, $query);
+        if ($ttl > 0) {
             $this->cache->put($key, $data, $ttl);
         }
 
@@ -121,12 +138,12 @@ final class Client
 
     public function cash(): array
     {
-        return $this->read($this->request()->get('cash'));
+        return $this->get('cash', 'cash');
     }
 
     public function phoneNumbers(): array
     {
-        return $this->get('phone_numbers');
+        return $this->get('phone_numbers', 'phone_numbers');
     }
 
     public function adverts(int $page = 1, int $size = 30, array $states = []): array
@@ -135,7 +152,7 @@ final class Client
             throw new InvalidArgumentException('Invalid pagination');
         }
 
-        return $this->get('adverts', ['page' => $page, 'page_size' => $size] + ($states ? ['states' => implode(',', $states)] : []));
+        return $this->get('adverts', 'adverts', ['page' => $page, 'page_size' => $size] + ($states ? ['states' => implode(',', $states)] : []));
     }
 
     private function path(string $id): string
@@ -149,12 +166,12 @@ final class Client
 
     public function advert(string $id): array
     {
-        return $this->get($this->path($id));
+        return $this->get($this->path($id), 'id');
     }
 
     public function advertFeatures(string $id): array
     {
-        return $this->get($this->path($id).'/features');
+        return $this->get($this->path($id).'/features', 'featuresGroups');
     }
 
     /** @param resource|string $contents Binary data or a readable stream. */
@@ -220,18 +237,18 @@ final class Client
 
     public function update(string $id, array $features): void
     {
-        Advert::checkStructure($features, true);
-        $this->success($this->request()->patch($this->path($id), ['features' => $features]));
+        $features = Advert::normalize($features, true);
+        $this->success($this->localizedRequest()->patch($this->path($id), ['features' => $features]));
     }
 
     public function visibility(string $id, bool $visible): void
     {
-        $this->success($this->request()->put($this->path($id).'/access_policy', ['access_policy' => $visible ? 'public' : 'private']));
+        $this->success($this->localizedRequest()->put($this->path($id).'/access_policy', ['access_policy' => $visible ? 'public' : 'private']));
     }
 
     public function republish(string $id): void
     {
         $this->ensurePaidAllowed();
-        $this->success($this->request()->post($this->path($id).'/republish'));
+        $this->success($this->localizedRequest()->post($this->path($id).'/republish'));
     }
 }

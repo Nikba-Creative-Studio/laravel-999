@@ -25,14 +25,14 @@ final class TrafficTest extends TestCase
     public function test_catalog_ttl_and_refresh_across_instances(): void
     {
         config(['nine.catalog_ttl' => 60]);
-        Http::fakeSequence()->push(['categories' => [1]])->push(['categories' => [2]])->push(['categories' => [3]]);
+        Http::fakeSequence()->push(['categories' => [['id' => '1']]])->push(['categories' => [['id' => '2']]])->push(['categories' => [['id' => '3']]]);
         $client = app(Client::class);
-        $this->assertSame([1], $client->categories()['categories']);
-        $this->assertSame([1], app(Client::class)->categories()['categories']);
+        $this->assertSame([['id' => '1']], $client->categories()['categories']);
+        $this->assertSame([['id' => '1']], app(Client::class)->categories()['categories']);
         $this->artisan('nine:catalog --fresh')->assertSuccessful();
-        $this->assertSame([2], $client->categories()['categories']);
+        $this->assertSame([['id' => '2']], $client->categories()['categories']);
         $this->travel(61)->seconds();
-        $this->assertSame([3], $client->categories()['categories']);
+        $this->assertSame([['id' => '3']], $client->categories()['categories']);
         Http::assertSentCount(3);
     }
 
@@ -51,7 +51,7 @@ final class TrafficTest extends TestCase
 
     public function test_account_endpoints_always_read_live(): void
     {
-        Http::fake(fn () => Http::response(['success' => true]));
+        Http::fake(fn () => Http::response(['cash' => 0, 'phone_numbers' => [], 'adverts' => [], 'id' => '123', 'featuresGroups' => []]));
         $client = app(Client::class);
         for ($i = 0; $i < 2; $i++) {
             $client->cash();
@@ -65,22 +65,22 @@ final class TrafficTest extends TestCase
 
     public function test_error_is_not_cached_and_ttl_zero_disables_cache(): void
     {
-        Http::fakeSequence()->push(['error' => ['reason' => 'not_found']], 404)->push(['offer_types' => [1]])->push(['offer_types' => [2]]);
+        Http::fakeSequence()->push(['error' => ['reason' => 'not_found']], 404)->push(['offer_types' => [['id' => '1']]])->push(['offer_types' => [['id' => '2']]]);
         try {
             app(Client::class)->offerTypes(270, 1401);
             $this->fail();
         } catch (ApiException $e) {
             $this->assertSame(404, $e->status);
         }
-        $this->assertSame([1], app(Client::class)->offerTypes(270, 1401)['offer_types']);
+        $this->assertSame([['id' => '1']], app(Client::class)->offerTypes(270, 1401)['offer_types']);
         config(['nine.catalog_ttl' => 0]);
-        $this->assertSame([2], app(Client::class)->offerTypes(270, 1401)['offer_types']);
+        $this->assertSame([['id' => '2']], app(Client::class)->offerTypes(270, 1401)['offer_types']);
     }
 
     public function test_window_is_shared_across_languages_but_not_accounts(): void
     {
         config(['nine.rate_limit' => 2, 'nine.rate_window' => 10]);
-        Http::fake(fn () => Http::response(['categories' => [1], 'success' => true]));
+        Http::fake(fn () => Http::response(['categories' => [['id' => '1']], 'cash' => 0, 'success' => true]));
         $client = app(Client::class);
         $client->categories();
         $client->categories();
@@ -104,7 +104,7 @@ final class TrafficTest extends TestCase
 
     public function test_non_json_429_pauses_requests_without_replaying_paid_action(): void
     {
-        Http::fakeSequence()->push(['categories' => [1]])->push('Too many requests', 429, ['Retry-After' => '22'])->push(['cash' => 5]);
+        Http::fakeSequence()->push(['categories' => [['id' => '1']]])->push('Too many requests', 429, ['Retry-After' => '22'])->push(['cash' => 5]);
         $client = app(Client::class);
         $client->categories();
         try {
@@ -115,7 +115,7 @@ final class TrafficTest extends TestCase
             $this->assertSame(22, $e->retryAfter);
         }
         $this->travel(5)->seconds();
-        $this->assertSame([1], $client->categories()['categories']);
+        $this->assertSame([['id' => '1']], $client->categories()['categories']);
         try {
             app(Client::class)->cash();
             $this->fail();
