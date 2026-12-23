@@ -36,17 +36,17 @@ final class IntegrationTest extends TestCase
 
     private function draft(): Advert
     {
-        return new Advert(270, 1401, 776, [['id' => '12', 'value' => ['ro' => 'Titlu', 'ru' => 'Заголовок']], ['id' => '2', 'value' => 100, 'unit' => 'eur']]);
+        return new Advert(2, 19, 776, [['id' => '12', 'value' => ['ro' => 'Titlu', 'ru' => 'Заголовок']], ['id' => '2', 'value' => 100, 'unit' => 'eur']]);
     }
 
     public function test_sync_creates_once_then_patches(): void
     {
-        Http::fakeSequence()->push($this->schema())->push(['advert' => ['id' => '123']])->push($this->schema())->push(['success' => true]);
+        Http::fakeSequence()->push($this->schema())->push(['advert' => ['id' => '123']])->push(['success' => true]);
         $publisher = app(Publisher::class);
         $this->assertSame('123', $publisher->sync('product:5', $this->draft()));
         config(['nine.allow_paid' => false]);
         $this->assertSame('123', app(Publisher::class)->sync('product:5', $this->draft()));
-        Http::assertSentCount(4);
+        Http::assertSentCount(3);
         Http::assertSent(fn ($r) => $r->method() === 'POST' && $r->url() === 'https://partners-api.999.md/adverts' && $r->data() === $this->draft()->payload() && $r->hasHeader('Authorization', 'Basic '.base64_encode('fake-key:')));
         Http::assertSent(fn ($r) => $r->method() === 'PATCH' && str_ends_with($r->url(), '/adverts/123') && $r->data() === ['features' => $this->draft()->features]);
     }
@@ -87,14 +87,14 @@ final class IntegrationTest extends TestCase
     public function test_catalog_command(): void
     {
         Http::fake(['*/features*' => Http::response($this->schema())]);
-        $this->artisan('nine:catalog 270 1401 776')->assertSuccessful();
-        Http::assertSent(fn ($r) => $r->data() == ['category_id' => 270, 'subcategory_id' => 1401, 'offer_type' => 776, 'lang' => 'ro']);
+        $this->artisan('nine:catalog 2 19 776')->assertSuccessful();
+        Http::assertSent(fn ($r) => $r->data() == ['category_id' => 2, 'subcategory_id' => 19, 'offer_type' => 776, 'lang' => 'ro']);
     }
 
     public function test_dependent_option_preview(): void
     {
         Http::fakeSequence()->push($this->schema())->push(['options' => [['id' => '45']]]);
-        $draft = new Advert(270, 1401, 776, [...$this->draft()->features, ['id' => '5', 'value' => '34'], ['id' => '7', 'value' => '45']]);
+        $draft = new Advert(2, 19, 776, [...$this->draft()->features, ['id' => '5', 'value' => '34'], ['id' => '7', 'value' => '45']]);
         $this->assertSame($draft->payload(), app(Client::class)->preview($draft));
         Http::assertSent(fn ($r) => $r->method() === 'GET' && str_contains($r->url(), '/dependent_options?') && $r['parent_option_id'] == 34 && $r['dependency_feature_id'] == 5);
     }
@@ -105,7 +105,7 @@ final class IntegrationTest extends TestCase
         $features = $this->draft()->features;
         $features[1]['unit'] = 'kg';
         try {
-            app(Publisher::class)->sync('p', new Advert(270, 1401, 776, $features));
+            app(Publisher::class)->sync('p', new Advert(2, 19, 776, $features));
             $this->fail();
         } catch (InvalidArgumentException $e) {
             $this->assertStringContainsString('feature 2', $e->getMessage());
@@ -134,7 +134,7 @@ final class IntegrationTest extends TestCase
 
     public function test_mapping_preserves_zero_and_false(): void
     {
-        $map = new FeatureMap(270, 1401, 776, [
+        $map = new FeatureMap(2, 19, 776, [
             2 => ['from' => 'price.amount', 'unit' => fn ($item) => strtolower($item['price']['currency'])],
             78 => 'enabled',
             14 => ['from' => 'images', 'optional' => true],
@@ -146,7 +146,7 @@ final class IntegrationTest extends TestCase
     public function test_reconcile_after_missing_id_does_not_post_again(): void
     {
         Http::fakeSequence()->push($this->schema())->push(['advert' => []])->push([
-            'id' => '123', 'categories' => ['category' => ['id' => '270'], 'subcategory' => ['id' => '1401']], 'offer_type' => 776,
+            'id' => '123', 'categories' => ['category' => ['id' => '2'], 'subcategory' => ['id' => '19']], 'offer_type' => 776,
         ]);
         $publisher = app(Publisher::class);
         try {
@@ -165,5 +165,29 @@ final class IntegrationTest extends TestCase
         config(['nine.allow_paid' => false]);
         $this->expectExceptionMessage('Paid 999.md operations disabled');
         app(Client::class)->republish('123');
+    }
+
+    public function test_throttled_create_does_not_leave_pending_reservation(): void
+    {
+        config(['nine.rate_limit' => 1]);
+        Http::fakeSequence()->push($this->schema());
+        try {
+            app(Publisher::class)->sync('product:42', $this->draft());
+            $this->fail();
+        } catch (ApiException $e) {
+            $this->assertSame('local_rate_limit', $e->reason);
+        }
+        Http::assertSentCount(1);
+        $this->assertDatabaseCount('nine_publications', 0);
+    }
+
+    public function test_skill_installation_targets(): void
+    {
+        $codex = NineServiceProvider::pathsToPublish(NineServiceProvider::class, 'nine-skill-codex');
+        $claude = NineServiceProvider::pathsToPublish(NineServiceProvider::class, 'nine-skill-claude');
+        $this->assertSame([base_path('.agents/skills/laravel-999')], array_values($codex));
+        $this->assertSame([base_path('.claude/skills/laravel-999/SKILL.md')], array_values($claude));
+        $this->assertFileEquals(array_key_first($codex).'/SKILL.md', array_key_first($claude));
+        $this->assertFileExists(array_key_first($codex).'/agents/openai.yaml');
     }
 }

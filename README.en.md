@@ -23,6 +23,19 @@ To install directly from GitHub, run this before `composer require`.
 composer config repositories.nine vcs https://github.com/Nikba-Creative-Studio/laravel-999.git
 ```
 
+## AI-assisted integration
+
+From your Laravel application root, run the command for your agent. Installing this optional skill requires no API key.
+
+| Agent | Artisan | Skill |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/skills/) | `php artisan vendor:publish --tag=nine-skill-codex` | `$laravel-999` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `php artisan vendor:publish --tag=nine-skill-claude` | `/laravel-999` |
+
+> Integrate my Product model with 999.md, map the fields and test previews with simulated responses without publishing.
+
+For other compatible agents, copy `vendor/nikba/laravel-999/skills/laravel-999` into their skills directory. For assistants without native support, attach `SKILL.md` as instructions. After upgrading, review the changes before replacing a customized copy.
+
 ## Configuration
 
 Set these variables in the server’s `.env` file.
@@ -32,9 +45,23 @@ NINE_API_KEY=
 NINE_ACCOUNT=client-01
 NINE_LANG=ro
 NINE_ALLOW_PAID=false
+NINE_CATALOG_TTL=3600
+NINE_RATE_LIMIT=5
+NINE_RATE_WINDOW=10
 ```
 
 Enter the client’s API key. Keep the local account identifier when rotating the key. Change it when switching to a different 999.md account. The API supports `ro` and `ru`. Refresh cached configuration and restart queue workers after changes. Keep the key out of browser code and logs.
+
+## Caching and rate limits
+
+The API key is sufficient for authentication. Keep the local `NINE_ACCOUNT` identifier consistent across workers. The package uses the application’s default cache. For multiple instances, set `NINE_CACHE_STORE` to a shared store with atomic locks, such as `redis`, and use the same cache prefix. The `array` driver is process-local.
+
+- `NINE_CATALOG_TTL=3600` caches categories, subcategories, offer types, schemas and dependent options for one hour. Entries vary by account, API key, language and parameters. Set it to `0` to disable catalog caching. The package never caches balances, phone numbers, listings or errors.
+- `NINE_RATE_LIMIT=5` and `NINE_RATE_WINDOW=10` allow up to 5 requests per account in a rolling 10-second window. This local default was chosen after observing a 429. The actual API quota may differ. Cache hits are free. Writes and uploads count. Setting `NINE_RATE_LIMIT=0` disables only the local limit.
+- When throttled, `ApiException` provides `status=429` and `retryAfter` in seconds. The reason `local_rate_limit` means the client blocked the request locally. After an upstream 429 the client pauses requests for the duration of `Retry-After`, falling back to the configured window if absent. Requests blocked during this pause report `cooldown`. Reschedule reads after the delay. The package never replays requests automatically.
+- Refresh an entry with `php artisan nine:catalog 2 19 776 --fresh` or `$api->freshCatalog()->features(2, 19, 776)`. A successful response updates the cache. On upgrade Laravel merges missing settings from the package defaults. If you cache configuration, run `php artisan config:cache` and restart workers.
+
+The verified schema for `2 / 19 / 776` requires region (7), price (2), type (686), title (12) and images (14). For services, `270 / 1401` returned `18979` for offering services and `18976` for seeking services. On a 404, refresh the offer types with `php artisan nine:catalog 270 1401 --fresh` and check the IDs.
 
 ## Choose fields
 
@@ -42,12 +69,12 @@ Explore the catalog with GET requests. Replace the sample IDs with the ones that
 
 ```bash
 php artisan nine:catalog
-php artisan nine:catalog 270
-php artisan nine:catalog 270 1401
-php artisan nine:catalog 270 1401 776
+php artisan nine:catalog 2
+php artisan nine:catalog 2 19
+php artisan nine:catalog 2 19 776
 ```
 
-These commands list categories, subcategories, offer types and the field schema in order. In PHP, call `categories()`, `subcategories(270)`, `offerTypes(270, 1401)` and `features(270, 1401, 776)` on `Client`. For dependent options, `dependentOptions(1401, 5, 12869)` takes the subcategory ID, parent field ID and selected option ID.
+These commands list categories, subcategories, offer types and the field schema in order. In PHP, call `categories()`, `subcategories(2)`, `offerTypes(2, 19)` and `features(2, 19, 776)` on `Client`. For dependent options, `dependentOptions($subcategoryId, $parentFeatureId, $optionId)` takes the subcategory ID, parent field ID and selected option ID.
 
 ## Map a product
 
@@ -59,13 +86,13 @@ use Nikba\Nine\FeatureMap;
 use Nikba\Nine\Publisher;
 
 $api = app(Client::class);
-$map = new FeatureMap(270, 1401, 776, [
+$map = new FeatureMap(2, 19, 776, [
     2  => ['from' => 'price_eur', 'unit' => 'eur'],
-    5  => 'marketplace.brand_id',
-    7  => 'marketplace.model_id',
+    7  => 'marketplace.region_id',
+    686 => 'marketplace.type_id',
     12 => fn ($p) => ['ro' => $p->title_ro, 'ru' => $p->title_ru],
     13 => 'description',
-    14 => ['from' => 'nine_image_ids', 'optional' => true],
+    14 => 'nine_image_ids',
     16 => fn ($p) => [$p->seller->verified_phone],
 ]);
 
@@ -73,7 +100,7 @@ $draft = $map->map($product);
 $payload = $api->preview($draft);
 ```
 
-`preview()` loads the schema and dependent options, checks structure, required fields, common types and units, then returns the payload without publishing. The platform handles special rules, moderation, balance and final validation. To build a listing manually, use `new Advert(270, 1401, 776, $features)` from `Nikba\Nine`. Each feature looks like `['id' => '2', 'value' => 100, 'unit' => 'eur']`.
+`preview()` loads the schema and dependent options, checks structure, required fields, common types and units, then returns the payload without publishing. The platform handles special rules, moderation, balance and final validation. To build a listing manually, use `new Advert(2, 19, 776, $features)` from `Nikba\Nine`. Each feature looks like `['id' => '2', 'value' => 100, 'unit' => 'eur']`.
 
 ### Images and contacts
 

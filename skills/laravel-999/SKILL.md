@@ -1,0 +1,45 @@
+---
+name: laravel-999
+description: Integrate nikba/laravel-999 into Laravel 12 or 13 apps. Use for 999.md catalog discovery, Eloquent mapping, previews, uploads, synchronization, and troubleshooting duplicate listings or HTTP 429 errors.
+---
+
+# Integrate the 999.md Partners API
+
+Work in the consuming Laravel project. Respond in the developer's language. Inspect the installed package version, application models, casts, storage, policies, tenant scope and test conventions relevant to the request. Keep application code outside `vendor/`. Read the installed guide at `vendor/nikba/laravel-999/README.md` (RO), `README.ru.md` or `README.en.md` for version-specific signatures. When working in the package repository, use the root guides.
+
+## Set up only what the integration needs
+
+- Check `composer show nikba/laravel-999` and `php artisan --version`. If missing and the task includes installation, run `composer require nikba/laravel-999`. Laravel auto-discovers the provider. Use `php artisan vendor:publish --tag=nine-config` if custom configuration is needed. Preserve existing settings.
+- Document empty `NINE_API_KEY`, stable `NINE_ACCOUNT`, `NINE_LANG=ro` or `ru`, and `NINE_ALLOW_PAID=false` in the app's environment template. Read credentials from server configuration. Never print secrets, log Authorization headers, or include tokens in fixtures, code, job payloads or chat. The key is the Basic Auth username with an empty password. The local account alias is separate.
+- For persistent synchronization, publish `nine-migrations` and inspect pending migrations before applying them in the intended environment. Preview-only integration needs no publication table. For multiple accounts bind a separate client per tenant with the correct key and account alias. Avoid changing shared configuration inside long-lived workers.
+
+## Discover and map
+
+Use authorized catalog reads or supplied fixtures. Run `php artisan nine:catalog`, then append the actual category ID, subcategory ID and offer type ID one at a time. Add `--fresh` on 1.1+ to refresh stale data. For a 404, recheck the offer types for that subcategory. Never assume an example combination applies to the developer's product.
+
+Read `features_groups[].features[]` from the creation schema. The existing listing editor endpoint uses `featuresGroups`. Inspect required flags, types, units and options. Resolve dependent choices with `Client::dependentOptions` on an instance, passing subcategory, parent feature ID and selected parent option ID. Keep 999.md option IDs as strings. Local primary keys may differ.
+
+Build a small application mapper using `Nikba\Nine\FeatureMap` with trusted paths or closures. For example, given a verified price feature 2 and title feature 12, combine these rules with the other required fields from the schema.
+
+```php
+$map = new \Nikba\Nine\FeatureMap($categoryId, $subcategoryId, $offerId, [
+    2 => ['from' => 'price_mdl', 'unit' => 'mdl'],
+    12 => 'title',
+] + $otherRules);
+$draft = $map->map($product);
+$payload = app(\Nikba\Nine\Client::class)->preview($draft);
+```
+
+Use integer amounts in the selected unit. Check the app's money convention before converting. Preserve false and zero. Use optional rules for nullable optional fields. Verify image IDs and verified phone numbers. Uploading sends data externally and consumes quota. For a read-only preview use existing IDs or fixtures. Persist the entire returned image ID per account and image revision. Omitted PATCH fields keep their previous values. Empty contacts hide the number.
+
+## Synchronize safely
+
+Keep preview and mutation paths separate. Use the project's policies and validate tenant ownership. Only perform live writes when the user authorizes the action and target. Creation and republication incur charges. Leave paid operations off during setup and tests.
+
+- Use `app(\Nikba\Nine\Publisher::class)->sync($source, $draft)` after transaction commit. Use a stable source such as tenant, model type and immutable primary key. Changing it can create another paid listing. The first sync creates, later syncs patch. A direct `create()` bypasses tracking.
+- Do not replay a paid request after an ambiguous response. When a pending reservation has a null advert ID, verify the worker has stopped and identify the exact remote listing before using `reconcile($source, $id)`. Never guess from the title alone. Do not remove a reservation just to unblock a job.
+- For 1.1+, use a shared lock-capable cache across workers. Catch `Nikba\Nine\ApiException` with status 429 and defer reads by `retryAfter` seconds. Never loop on 429. Avoid automatic job retries of paid actions.
+
+## Verify and deliver
+
+Use Laravel HTTP fakes with `Http::preventStrayRequests()`, a separate test database and an isolated array cache. Cover the actual model mapping, missing required values and permissions. Assert that preview sends only GET requests. For sync, fake an `advert.id` creation response and a subsequent `success: true` update, then assert one POST and one PATCH. Test 429 and uncertain outcomes when implementing jobs. Run focused tests and list the changed files, deployment settings, unverified assumptions and any live actions separately.

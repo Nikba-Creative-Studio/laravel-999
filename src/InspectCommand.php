@@ -7,7 +7,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 final class InspectCommand extends Command
 {
-    protected $signature = 'nine:catalog {category?} {subcategory?} {offer?}';
+    protected $signature = 'nine:catalog {category?} {subcategory?} {offer?} {--fresh : Refresh the cached catalog response}';
 
     protected $description = 'Inspect 999.md categories, subcategories, offer types or features';
 
@@ -20,6 +20,9 @@ final class InspectCommand extends Command
 
                 return self::FAILURE;
             }
+        }
+        if ($this->option('fresh')) {
+            $client = $client->freshCatalog();
         }
         $data = match (count($ids)) {
             0 => $client->categories(),

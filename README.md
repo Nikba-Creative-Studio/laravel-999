@@ -23,6 +23,19 @@ Pentru instalare direct din GitHub, înainte de `composer require`, rulează
 composer config repositories.nine vcs https://github.com/Nikba-Creative-Studio/laravel-999.git
 ```
 
+## Integrare cu agenți AI
+
+Din rădăcina aplicației Laravel, rulează comanda pentru agentul ales. Skillul este opțional și nu necesită o cheie API pentru instalare.
+
+| Agent | Artisan | Skill |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/skills/) | `php artisan vendor:publish --tag=nine-skill-codex` | `$laravel-999` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `php artisan vendor:publish --tag=nine-skill-claude` | `/laravel-999` |
+
+> Integrează modelul Product cu 999.md, pregătește maparea și testează previzualizarea cu răspunsuri simulate, fără publicare.
+
+Pentru alți agenți compatibili, copiază directorul `vendor/nikba/laravel-999/skills/laravel-999` în directorul lor de skilluri. Pentru un asistent fără suport nativ, atașează `SKILL.md` ca instrucțiuni. După upgrade, verifică diferențele înainte de a înlocui o copie personalizată.
+
 ## Configurare
 
 În fișierul `.env` al serverului setează
@@ -32,9 +45,23 @@ NINE_API_KEY=
 NINE_ACCOUNT=client-01
 NINE_LANG=ro
 NINE_ALLOW_PAID=false
+NINE_CATALOG_TTL=3600
+NINE_RATE_LIMIT=5
+NINE_RATE_WINDOW=10
 ```
 
 Completează cheia cu cea a clientului. Păstrează același identificator local de cont când rotești cheia. Folosește un identificator diferit când schimbi contul 999.md. Opțiunile de limbă sunt `ro` și `ru`. Reîncarcă configurația și workerii după modificări. Nu trimite cheia în browser sau în loguri.
+
+## Cache și limitarea cererilor
+
+Pentru autentificare este suficientă cheia API. `NINE_ACCOUNT` identifică local contul și trebuie să fie stabil pentru toți workerii. Modulul folosește implicit cache-ul aplicației. Pentru mai multe instanțe, setează `NINE_CACHE_STORE` la un store comun cu blocări atomice, de exemplu `redis`, cu același prefix. Driverul `array` păstrează datele doar în procesul curent.
+
+- `NINE_CATALOG_TTL=3600` păstrează o oră categoriile, subcategoriile, tipurile de ofertă, schemele și opțiunile dependente. Contul, cheia, limba și parametrii separă intrările. Valoarea `0` dezactivează cache-ul catalogului. Soldul, telefoanele, anunțurile și erorile se citesc mereu de la API.
+- `NINE_RATE_LIMIT=5` și `NINE_RATE_WINDOW=10` permit local până la 5 cereri într-o fereastră mobilă de 10 secunde pe cont. Am ales această valoare după un răspuns 429. Cota reală poate diferi. Citirile din cache nu consumă cereri. Limita include scrierile și imaginile. Valoarea `NINE_RATE_LIMIT=0` dezactivează doar limita locală.
+- La depășire, `ApiException` are `status=429` și `retryAfter` în secunde. Motivul `local_rate_limit` indică o cerere blocată local. După un 429 de la API, modulul suspendă cererile conform `Retry-After` sau pentru durata ferestrei dacă antetul lipsește. În acest interval motivul este `cooldown`. Reprogramează citirile după pauză. Modulul nu repetă automat cererile.
+- Pentru actualizare imediată folosește `php artisan nine:catalog 2 19 776 --fresh` sau `$api->freshCatalog()->features(2, 19, 776)`. Acestea actualizează intrarea la succes. La upgrade, Laravel completează setările lipsă din configurația pachetului. Rulează `php artisan config:cache` și repornește workerii dacă folosești configurația în cache.
+
+În schema verificată pentru `2 / 19 / 776`, câmpurile obligatorii sunt regiunea (7), prețul (2), tipul (686), titlul (12) și imaginile (14). Pentru servicii, `270 / 1401` a returnat `18979` pentru „Ofer servicii” și `18976` pentru „Caut servicii”. La 404, reîncarcă tipurile de ofertă cu `php artisan nine:catalog 270 1401 --fresh` și verifică ID-urile.
 
 ## Alegerea câmpurilor
 
@@ -42,12 +69,12 @@ Explorează catalogul cu cereri GET. Înlocuiește ID-urile de exemplu cu cele a
 
 ```bash
 php artisan nine:catalog
-php artisan nine:catalog 270
-php artisan nine:catalog 270 1401
-php artisan nine:catalog 270 1401 776
+php artisan nine:catalog 2
+php artisan nine:catalog 2 19
+php artisan nine:catalog 2 19 776
 ```
 
-Comenzile afișează pe rând categoriile, subcategoriile, tipurile de ofertă și schema câmpurilor. În PHP folosește `categories()`, `subcategories(270)`, `offerTypes(270, 1401)` și `features(270, 1401, 776)` pe `Client`. Pentru o selecție dependentă, `dependentOptions(1401, 5, 12869)` primește subcategoria, ID-ul câmpului părinte și opțiunea selectată.
+Comenzile afișează pe rând categoriile, subcategoriile, tipurile de ofertă și schema câmpurilor. În PHP folosește `categories()`, `subcategories(2)`, `offerTypes(2, 19)` și `features(2, 19, 776)` pe `Client`. Pentru o selecție dependentă, `dependentOptions($subcategoryId, $parentFeatureId, $optionId)` primește subcategoria, ID-ul câmpului părinte și opțiunea selectată.
 
 ## Maparea unui produs
 
@@ -59,13 +86,13 @@ use Nikba\Nine\FeatureMap;
 use Nikba\Nine\Publisher;
 
 $api = app(Client::class);
-$map = new FeatureMap(270, 1401, 776, [
+$map = new FeatureMap(2, 19, 776, [
     2  => ['from' => 'price_eur', 'unit' => 'eur'],
-    5  => 'marketplace.brand_id',
-    7  => 'marketplace.model_id',
+    7  => 'marketplace.region_id',
+    686 => 'marketplace.type_id',
     12 => fn ($p) => ['ro' => $p->title_ro, 'ru' => $p->title_ru],
     13 => 'description',
-    14 => ['from' => 'nine_image_ids', 'optional' => true],
+    14 => 'nine_image_ids',
     16 => fn ($p) => [$p->seller->verified_phone],
 ]);
 
@@ -73,7 +100,7 @@ $draft = $map->map($product);
 $payload = $api->preview($draft);
 ```
 
-`preview()` citește schema și opțiunile dependente, verifică structura, câmpurile obligatorii, tipurile uzuale și unitățile. Returnează datele pregătite pentru publicare. Nu creează un anunț. Regulile speciale, moderarea, soldul și validarea finală aparțin platformei. Pentru a construi manual datele poți folosi `new Advert(270, 1401, 776, $features)` din namespace-ul `Nikba\Nine`, unde fiecare element are forma `['id' => '2', 'value' => 100, 'unit' => 'eur']`.
+`preview()` citește schema și opțiunile dependente, verifică structura, câmpurile obligatorii, tipurile uzuale și unitățile. Returnează datele pregătite pentru publicare. Nu creează un anunț. Regulile speciale, moderarea, soldul și validarea finală aparțin platformei. Pentru a construi manual datele poți folosi `new Advert(2, 19, 776, $features)` din namespace-ul `Nikba\Nine`, unde fiecare element are forma `['id' => '2', 'value' => 100, 'unit' => 'eur']`.
 
 ### Imagini și contacte
 

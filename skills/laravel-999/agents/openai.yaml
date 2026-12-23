@@ -1,0 +1,4 @@
+interface:
+  display_name: "Laravel 999.md"
+  short_description: "Integrate 999.md listings into Laravel 12 and 13"
+  default_prompt: "Use $laravel-999 to map my Laravel products to 999.md and test the integration without publishing."

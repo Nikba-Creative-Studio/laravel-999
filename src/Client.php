@@ -2,6 +2,8 @@
 
 namespace Nikba\Nine;
 
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -10,8 +12,21 @@ use LogicException;
 
 final class Client
 {
-    public function __construct(private Factory $http, #[\SensitiveParameter] private array $config)
+    private Repository $cache;
+
+    private RequestBudget $budget;
+
+    private bool $refresh = false;
+
+    public function __construct(private Factory $http, #[\SensitiveParameter] private array $config, ?Repository $cache = null)
     {
+        $this->cache = $cache ?? new Repository(new ArrayStore);
+        $this->budget = new RequestBudget(
+            $this->cache,
+            'nine:rate:'.hash('sha256', (string) $config['account']),
+            (int) ($config['rate_limit'] ?? 5),
+            max(1, (int) ($config['rate_window'] ?? 10)),
+        );
         if (! in_array($config['lang'], ['ro', 'ru'], true) || trim((string) $config['account']) === '') {
             throw new InvalidArgumentException('Invalid nine.lang or nine.account');
         }
@@ -24,6 +39,8 @@ final class Client
             throw new LogicException('Missing NINE_API_KEY');
         }
 
+        $this->budget->acquire();
+
         return $this->http->baseUrl('https://partners-api.999.md')
             ->acceptJson()->withBasicAuth($key, '')->withoutRedirecting()
             ->connectTimeout(5)->timeout(max(1, (int) $this->config['timeout']));
@@ -31,6 +48,11 @@ final class Client
 
     private function read(Response $response): array
     {
+        if ($response->status() === 429) {
+            $retry = $this->budget->pause(trim((string) $response->header('Retry-After')));
+            $error = $response->json('error') ?? [];
+            throw new ApiException(429, $error['reason'] ?? 'rate_limited', $error['message'] ?? '999.md rate limit reached', $error['errors'] ?? [], $retry);
+        }
         $data = $response->json();
         if (! $response->successful() || ! is_array($data) || isset($data['error']) || ($data['success'] ?? true) === false) {
             $error = $data['error'] ?? [];
@@ -45,29 +67,56 @@ final class Client
         return $this->read($this->request()->get($path, $query + ['lang' => $this->config['lang']]));
     }
 
+    /** Return a separate client that refreshes catalog entries on every lookup. */
+    public function freshCatalog(): self
+    {
+        $client = clone $this;
+        $client->refresh = true;
+
+        return $client;
+    }
+
+    private function catalog(string $path, string $field, array $query = []): array
+    {
+        $ttl = (int) ($this->config['catalog_ttl'] ?? 3600);
+        $key = 'nine:catalog:'.hash('sha256', serialize([
+            $this->account(), $this->config['key'], $this->config['lang'], $path, $query,
+        ]));
+        if ($ttl > 0 && ! $this->refresh && is_array($cached = $this->cache->get($key))) {
+            return $cached;
+        }
+
+        $data = $this->get($path, $query);
+        if ($ttl > 0 && is_array($data[$field] ?? null) && $data[$field] !== []) {
+            $this->cache->put($key, $data, $ttl);
+        }
+
+        return $data;
+    }
+
     public function categories(): array
     {
-        return $this->get('categories');
+        return $this->catalog('categories', 'categories');
     }
 
     public function subcategories(int $category): array
     {
-        return $this->get("categories/$category/subcategories");
+        return $this->catalog("categories/$category/subcategories", 'subcategories');
     }
 
     public function offerTypes(int $category, int $subcategory): array
     {
-        return $this->get("categories/$category/subcategories/$subcategory/offer-types");
+        return $this->catalog("categories/$category/subcategories/$subcategory/offer-types", 'offer_types');
     }
 
     public function features(int $category, int $subcategory, int $offer): array
     {
-        return $this->get('features', ['category_id' => $category, 'subcategory_id' => $subcategory, 'offer_type' => $offer]);
+        return $this->catalog('features', 'features_groups', ['category_id' => $category, 'subcategory_id' => $subcategory, 'offer_type' => $offer]);
     }
 
     public function dependentOptions(int $subcategory, int $parent, int $option): array
     {
-        return $this->get('dependent_options', ['subcategory_id' => $subcategory, 'dependency_feature_id' => $parent, 'parent_option_id' => $option]);
+        return $this->catalog('dependent_options', 'options', ['subcategory_id' => $subcategory, 'dependency_feature_id' => $parent, 'parent_option_id' => $option]);
     }
 
     public function cash(): array

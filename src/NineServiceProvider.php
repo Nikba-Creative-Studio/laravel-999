@@ -10,7 +10,11 @@ final class NineServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/nine.php', 'nine');
-        $this->app->bind(Client::class, fn ($app) => new Client($app->make(Factory::class), $app['config']['nine']));
+        $this->app->bind(Client::class, fn ($app) => new Client(
+            $app->make(Factory::class),
+            $app['config']['nine'],
+            $app['cache']->store($app['config']->get('nine.cache_store')),
+        ));
     }
 
     public function boot(): void
@@ -18,6 +22,9 @@ final class NineServiceProvider extends ServiceProvider
         if ($this->app->runningInConsole()) {
             $this->publishes([__DIR__.'/../config/nine.php' => config_path('nine.php')], 'nine-config');
             $this->publishes([__DIR__.'/../database/migrations' => database_path('migrations')], 'nine-migrations');
+            $skill = __DIR__.'/../skills/laravel-999';
+            $this->publishes([$skill => base_path('.agents/skills/laravel-999')], 'nine-skill-codex');
+            $this->publishes([$skill.'/SKILL.md' => base_path('.claude/skills/laravel-999/SKILL.md')], 'nine-skill-claude');
             $this->commands([InspectCommand::class]);
         }
     }
