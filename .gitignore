@@ -1,0 +1,6 @@
+/vendor/
+/composer.lock
+/.phpunit*
+/.env
+/laravel-999.zip
+.DS_Store

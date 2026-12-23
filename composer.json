@@ -1,0 +1,44 @@
+{
+    "name": "nikba/laravel-999",
+    "description": "Publish and synchronize Laravel listings with the 999.md Partners API",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.2",
+        "illuminate/http": "^12.0 || ^13.0",
+        "illuminate/database": "^12.0 || ^13.0",
+        "illuminate/support": "^12.0 || ^13.0",
+        "guzzlehttp/guzzle": "^7.8"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^10.0 || ^11.0",
+        "laravel/pint": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Nikba\\Nine\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Nikba\\Nine\\NineServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "phpunit tests"
+    },
+    "homepage": "https://github.com/Nikba-Creative-Studio/laravel-999",
+    "keywords": [
+        "laravel",
+        "999.md",
+        "moldova",
+        "classifieds",
+        "marketplace"
+    ],
+    "support": {
+        "issues": "https://github.com/Nikba-Creative-Studio/laravel-999/issues",
+        "source": "https://github.com/Nikba-Creative-Studio/laravel-999"
+    }
+}

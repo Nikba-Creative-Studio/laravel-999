@@ -1,0 +1,127 @@
+# Nikba · Laravel 999.md
+
+Pachet Composer pentru publicarea anunțurilor dintr-o aplicație Laravel prin [Partners API](https://partners-api.999.md/api/documentation). Include client HTTP, mapare din Eloquent sau array, validare după catalog și sincronizare cu o evidență locală. Interfața de administrare și autorizarea operatorilor rămân în aplicația clientului.
+
+Compatibil cu Laravel 12 și 13. Versiunea minimă este Laravel 12 cu PHP 8.2. Laravel 13 necesită PHP 8.3 sau mai nou. Ambele versiuni au fost testate cu PHP 8.5 și SQLite.
+
+## Instalare prin Composer
+
+```bash
+composer require nikba/laravel-999:^1.0
+php artisan vendor:publish --tag=nine-config
+php artisan vendor:publish --tag=nine-migrations
+php artisan migrate
+```
+
+Providerul se înregistrează automat. Migrarea este necesară doar pentru `Publisher`.
+
+Pentru instalare direct din GitHub, înainte de `composer require`, rulează
+
+```bash
+composer config repositories.nine vcs https://github.com/Nikba-Creative-Studio/laravel-999.git
+```
+
+## Configurare
+
+În fișierul `.env` al serverului setează
+
+```dotenv
+NINE_API_KEY=
+NINE_ACCOUNT=client-01
+NINE_LANG=ro
+NINE_ALLOW_PAID=false
+```
+
+Completează cheia cu cea a clientului. Păstrează același identificator local de cont când rotești cheia. Folosește un identificator diferit când schimbi contul 999.md. Opțiunile de limbă sunt `ro` și `ru`. Reîncarcă configurația și workerii după modificări. Nu trimite cheia în browser sau în loguri.
+
+## Alegerea câmpurilor
+
+Explorează catalogul cu cereri GET. Înlocuiește ID-urile de exemplu cu cele ale clientului.
+
+```bash
+php artisan nine:catalog
+php artisan nine:catalog 270
+php artisan nine:catalog 270 1401
+php artisan nine:catalog 270 1401 776
+```
+
+Comenzile afișează pe rând categoriile, subcategoriile, tipurile de ofertă și schema câmpurilor. În PHP folosește `categories()`, `subcategories(270)`, `offerTypes(270, 1401)` și `features(270, 1401, 776)` pe `Client`. Pentru o selecție dependentă, `dependentOptions(1401, 5, 12869)` primește subcategoria, ID-ul câmpului părinte și opțiunea selectată.
+
+## Maparea unui produs
+
+Exemplul presupune că aplicația păstrează prețul în euro întregi, ID-urile opțiunilor 999.md ca șiruri și ID-urile imaginilor într-un array. Adaptează maparea la schema obținută mai sus și la atributele produsului. Definește regulile pe server. Folosește doar câmpuri autorizate pentru publicare.
+
+```php
+use Nikba\Nine\Client;
+use Nikba\Nine\FeatureMap;
+use Nikba\Nine\Publisher;
+
+$api = app(Client::class);
+$map = new FeatureMap(270, 1401, 776, [
+    2  => ['from' => 'price_eur', 'unit' => 'eur'],
+    5  => 'marketplace.brand_id',
+    7  => 'marketplace.model_id',
+    12 => fn ($p) => ['ro' => $p->title_ro, 'ru' => $p->title_ru],
+    13 => 'description',
+    14 => ['from' => 'nine_image_ids', 'optional' => true],
+    16 => fn ($p) => [$p->seller->verified_phone],
+]);
+
+$draft = $map->map($product);
+$payload = $api->preview($draft);
+```
+
+`preview()` citește schema și opțiunile dependente, verifică structura, câmpurile obligatorii, tipurile uzuale și unitățile. Returnează datele pregătite pentru publicare. Nu creează un anunț. Regulile speciale, moderarea, soldul și validarea finală aparțin platformei. Pentru a construi manual datele poți folosi `new Advert(270, 1401, 776, $features)` din namespace-ul `Nikba\Nine`, unde fiecare element are forma `['id' => '2', 'value' => 100, 'unit' => 'eur']`.
+
+### Imagini și contacte
+
+Încarcă imaginile noi o singură dată. Salvează ID-ul complet, inclusiv metadatele, în ordinea dorită. Limita documentată este de 1.200 de încărcări pe zi pentru fiecare cont.
+
+```php
+$stream = Storage::disk('public')->readStream($photo->path);
+if (!is_resource($stream)) {
+    throw new RuntimeException('Imagine indisponibilă');
+}
+try {
+    $imageId = $api->upload($stream, basename($photo->path));
+} finally {
+    if (is_resource($stream)) {
+        fclose($stream);
+    }
+}
+```
+
+Folosește `$api->phoneNumbers()` pentru numerele verificate. Lista goală la câmpul 16 ascunde telefonul. Verifică soldul în MDL cu `$api->cash()`.
+
+## Publicare și actualizare
+
+**Crearea și republicarea sunt taxate de 999.md.** Activează `NINE_ALLOW_PAID=true` numai după verificarea mapării și aprobarea costurilor. Apelează sincronizarea dintr-o acțiune autorizată, după confirmarea tranzacției locale.
+
+```php
+$source = 'product:'.$product->getKey();
+$id = app(Publisher::class)->sync($source, $draft);
+```
+
+Prima sincronizare creează anunțul și reține ID-ul în `nine_publications`. Următoarele apeluri cu același cont și aceeași sursă trimit PATCH. Câmpurile omise rămân neschimbate. Categoria și tipul ofertei rămân fixe. Păstrează cheia sursei stabilă și unică, inclusiv pentru tenant dacă este cazul. Workerii trebuie să folosească aceeași bază de date. La două creări simultane, cheia unică poate produce o excepție SQL pentru al doilea worker.
+
+```php
+$api->update($id, [['id' => '2', 'value' => 125, 'unit' => 'eur']]);
+$api->visibility($id, false); // ascunde
+$api->visibility($id, true);  // afișează
+$details = $api->advert($id);
+$fields = $api->advertFeatures($id);
+$page = $api->adverts(1, 30, ['public', 'hidden']);
+```
+
+`update()` face verificări de structură pentru modificări parțiale. Doar câmpul 1640 acceptă null la actualizare pentru eliminarea prețului vechi. `$api->republish($id)` este o acțiune separată, taxabilă. Apelul direct `$api->create($draft)` ocolește evidența locală și poate crea duplicate. Dezactivarea operațiunilor taxabile permite în continuare modificări, încărcări și schimbarea vizibilității.
+
+## Erori și recuperare
+
+- `InvalidArgumentException` indică date locale nevalide. `Nikba\Nine\ApiException` expune `status`, `reason`, `errors` și mesajul API. O problemă de transport poate genera `Illuminate\Http\Client\ConnectionException`.
+- La un refuz HTTP 4xx, cu excepția 408, sincronizarea eliberează rezervarea. Corectează cauza înainte de următoarea încercare.
+- Dacă rezultatul creării este incert, rândul cu `advert_id` nul blochează altă creare. După ce workerul s-a oprit, verifică anunțurile din cont. Dacă identifici anunțul corect, rulează `app(Publisher::class)->reconcile($source, $id)`. Metoda verifică ID-ul și catalogul prin GET. Operatorul verifică identitatea produsului.
+- Dacă platforma confirmă că anunțul nu a fost creat, elimină doar rezervarea nulă pentru contul și sursa respective înainte de o nouă încercare. Nu programa reîncercări automate pentru republicare.
+
+## Teste
+
+Rulează `composer install` și `composer test` în directorul pachetului. Testele folosesc Testbench, SQLite și HTTP simulat. [Specificația API utilizată](https://partners-api.999.md/api/scalar/spec).
